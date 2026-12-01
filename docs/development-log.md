@@ -450,3 +450,169 @@ High-frequency oscillation, stability under signal loading, and actual AC amplif
 - Conduct an initial HD 600 listening test following successful electrical validation.
 
 **Status:** Initial hardware DC validation completed successfully. AC characterization pending.
+
+---
+
+## 2026-11-30 — Rev 2: Hardware AC Characterization and First Listening Test
+
+### Objective
+
+Validate the single-channel breadboard amplifier under AC excitation and representative headphone loading conditions, compare physical performance against the LTspice predictions, and establish whether the prototype can reproduce audio through the intended Sennheiser HD 600 headphones.
+
+### Changes
+
+- Introduced a Hantek DSO2D15 oscilloscope and its integrated function generator for physical waveform testing.
+- Identified that the initial DC tests had been conducted with direct global feedback. Restored the 10 kΩ feedback resistor to establish the intended nominal voltage gain of 2 V/V.
+- Connected a nominal 300 Ω resistive dummy load for initial AC characterization.
+- Corrected oscilloscope probe attenuation settings and adjusted probe compensation.
+- Shortened signal wiring and investigated measurement-system noise and ringing.
+- Introduced a temporary 100 pF capacitor in parallel with the dummy load to investigate capacitive loading.
+- Connected a PC analog audio output and a REAN NYS230 stereo headphone jack for functional listening tests.
+
+### Results
+
+#### Initial AC Amplification and Frequency Response
+
+A sinusoidal input was applied at a nominal amplitude of 500 mV peak-to-peak. The amplifier was operated from nominal ±12 V supply rails with a 300 Ω dummy load connected.
+
+| Frequency | Measured Output (Vpp) | Nominal Gain (V/V) | Relative Output at 1 kHz |
+|---|---:|---:|---:|
+| 20 Hz | 0.992 V | 1.984 | +0.285 dB |
+| 100 Hz | 0.960 V | 1.920 | 0.000 dB |
+| 1 kHz | 0.960 V | 1.920 | 0.000 dB |
+| 10 kHz | 0.960 V | 1.920 | 0.000 dB |
+| 20 kHz | 0.976 V | 1.952 | +0.144 dB |
+
+The output amplitude varied by approximately 0.285 dB across the five tested frequencies. No obvious clipping or crossover discontinuities were visible at the examined signal level.
+
+The gain values are calculated using the function generator's displayed amplitude rather than independently measured input amplitudes at each frequency. These results establish preliminary audio-band operation but do not constitute a calibrated frequency-response or distortion measurement.
+
+#### Large-Signal Amplification
+
+An amplitude sweep was conducted at 1 kHz with the 300 Ω dummy load connected.
+
+| Nominal Input (Vpp) | Measured Output (Vpp) | Nominal Gain (V/V) | Calculated Output (Vrms) | Calculated Load Power |
+|---|---:|---:|---:|---:|
+| 1.00 V | 1.96 V | 1.960 | 0.693 V | 1.60 mW |
+| 2.00 V | 3.92 V | 1.960 | 1.386 V | 6.40 mW |
+| 3.00 V | 5.88 V | 1.960 | 2.079 V | 14.41 mW |
+| 5.00 V | 9.84 V | 1.968 | 3.479 V | 40.34 mW |
+| 7.00 V | 13.68 V | 1.954 | 4.837 V | 77.98 mW |
+
+RMS voltage and load power were calculated from the measured peak-to-peak voltage assuming sinusoidal waveforms and a nominal 300 Ω load.
+
+The amplifier maintained an approximately constant nominal gain of 1.96 V/V throughout the sweep. No obvious clipping was visible at the highest tested amplitude, although the 2 Vpp input capture placed the output peaks close to the screen limits.
+
+The highest tested output corresponded to approximately 4.84 V RMS and 78 mW into 300 Ω, or 96.7% of the original 5 V RMS design objective. The function generator reached its available 7 Vpp amplitude limit; the actual amplifier clipping threshold was not established. The later 100 mW simulated power objective also remains unverified in hardware.
+
+The displayed PSU current remained stable, reaching approximately 18 mA during the highest-amplitude test. This is a supply display reading, not a measurement of instantaneous output current.
+
+#### Post-Load DC Verification
+
+The input stimulus was removed and the DC operating point was rechecked following large-signal testing.
+
+| Parameter | Measured Result |
+|---|---:|
+| Output DC offset | −0.8 mV |
+| R1 voltage drop | 25.1 mV |
+| R2 voltage drop | 25.1 mV |
+| Nominal quiescent current (assuming 5 Ω per emitter resistor) | 5.02 mA per transistor |
+
+Both emitter resistor voltage drops remained consistent with the previously established bias point, within the resolution of the multimeter. No bias adjustment was required.
+
+The current calculation assumes the nominal 5 Ω emitter resistors documented in the November 24 hardware entry. An earlier in-circuit resistance reading of approximately 7.7 Ω would imply approximately 3.26 mA instead; the actual resistance must be confirmed out of circuit before assigning a definitive measured quiescent current.
+
+#### Idle High-Frequency Stability and Instrumentation
+
+The amplifier output was examined with no input stimulus. Initial full-bandwidth acquisitions displayed approximately 23.2 mVpp and 10.16 mVpp of apparent noise under different probe and vertical-scale settings. Similar fluctuations were observed with the amplifier powered off and with the probe tip shorted to its ground connection.
+
+These comparisons suggest that a substantial portion of the observed noise originated from the measurement system or environmental pickup. Automatic frequency readings on these noise traces were not interpreted as valid oscillation frequencies.
+
+No sustained idle oscillation was visibly identified above the measurement noise floor. The amplifier's actual output noise and signal-to-noise ratio remain unquantified.
+
+#### Square-Wave Response and Capacitive Loading
+
+Square-wave testing was performed using a nominal 500 mVpp input at 1 kHz. Fast transitions were examined at 200 ns/div using acquisition rates up to 1 GSa/s.
+
+Initial measurements revealed overshoot on the oscilloscope calibration signal. Probe compensation was adjusted before repeating the amplifier measurements. Subsequent measurements also revealed high-frequency ringing at the amplifier input that was substantially reduced when the function generator was measured directly, away from the breadboard.
+
+| Load Configuration | Captured Output Vpp | Estimated Overshoot | Estimated Settling | Visible Sustained Oscillation |
+|---|---:|---:|---:|---|
+| 300 Ω | 1.20 V | ~20–22% | ~0.5 µs | None |
+| 300 Ω ∥ 100 pF | 1.17 V | ~20% | ~0.5 µs | None |
+
+Overshoot and settling values are approximate visual estimates rather than cursor-based measurements. The captured peak-to-peak values include transient excursions.
+
+The response remained damped following the introduction of 100 pF of parallel load capacitance, without an obvious increase in overshoot or settling time. This provides preliminary evidence of stability under the specific tested load and signal conditions, but does not establish unconditional stability or phase margin. The input ringing and measurement setup prevent the amplifier's intrinsic step response from being isolated conclusively.
+
+#### Power-On and Power-Off Transients
+
+Power-cycling tests were conducted using single-trigger acquisitions with the function generator disconnected. The oscilloscope was configured for DC coupling, 500 mV/div, 100 ms/div and approximately 2.5 kSa/s, using positive and negative trigger thresholds.
+
+| Load Configuration | Startup Transient (Vpp) | Shutdown Transient (Vpp) |
+|---|---:|---:|
+| 300 Ω | 1.88–1.90 V | 0.280 V |
+| 300 Ω ∥ 100 pF | 1.56 V | 0.100 V |
+
+Startup exhibited brief positive and negative excursions, followed by a temporary negative output voltage that returned toward zero within approximately 120 ms. Shutdown produced a smaller excursion in the recorded captures.
+
+The measurements demonstrate the need for startup muting and headphone protection. Unequal supply-rail sequencing is a possible contributor but was not independently verified. The relatively low sampling rate may have missed shorter transients. Differences between the two load configurations are not sufficient to conclude that the capacitor improved power-cycling behaviour.
+
+During testing, an accidental short caused by a conductive object near the breadboard temporarily resulted in a supply reading of approximately 6 V and 32 mA. Removing the object restored operation. No permanent damage was apparent during subsequent functional testing.
+
+#### PC Audio Input Validation
+
+A 1 kHz sine wave from the PC's analog audio output was measured before applying the signal to the amplifier.
+
+| Parameter | Approximate Result |
+|---|---:|
+| PC output at maximum volume | 2.16 Vpp |
+| Amplifier output into dummy load | 4.40 Vpp |
+| Calculated voltage gain | 2.04 V/V |
+| Calculated output power into 300 Ω | 8.07 mW |
+
+The input and output were measured sequentially, so the calculated gain assumes that the PC output amplitude remained approximately unchanged under the amplifier's input loading. The result nevertheless agrees closely with the intended nominal gain of 2 V/V.
+
+#### First HD 600 Listening Test
+
+Following electrical validation, the amplifier was connected to one HD 600 driver through a temporary 1 kΩ series protection resistor. Music was reproduced successfully. The resistor was subsequently reduced to 100 Ω and the single-channel listening test was repeated.
+
+The single-channel configuration produced subjectively clear audio without noticeable background hiss or hum at the tested listening level.
+
+A temporary dual-mono configuration was subsequently implemented using individual 350 Ω series resistors to drive both headphone channels from the same amplifier output. With nominal 300 Ω drivers and no additional dummy load, this configuration represents a combined nominal load of approximately 325 Ω. Stereo audio was summed to mono in EasyEffects before being supplied to the single amplifier channel.
+
+An initial right-channel connection problem was traced to incomplete insertion of the headphone plug into the REAN NYS230 jack. Resistance measurements initially indicated approximately 300 Ω from each signal contact to sleeve and a short between the tip and ring contacts. Measuring directly at the disconnected headphone plug returned approximately 600 Ω between the two signal contacts. Fully seating the plug resolved the connection issue.
+
+Both earcups subsequently reproduced audio. The dual-mono configuration exhibited some audible static and was subjectively less clear than the single-channel configuration, although bass reproduction was described as punchy. The cause of the static remains unresolved.
+
+The listening tests were qualitative and not level-matched. The temporary series resistors, frequency-dependent headphone impedance, mono summing and physical construction prevent these observations from being interpreted as a definitive assessment of amplifier transparency.
+
+### Analysis
+
+The Revision 2 physical prototype successfully demonstrated the intended amplification behaviour under both controlled sinusoidal excitation and an actual audio source. The measured output swing, near-constant nominal gain and post-load DC measurements provide evidence that the revised bias network, discrete output stage and global negative feedback network are functioning in hardware.
+
+The observed square-wave overshoot indicates that transient damping deserves further investigation. The 100 pF load test was encouraging, but the actual hardware base-stopper and output-isolation resistor values should be recorded before making direct comparisons with the simulated 4.7 Ω and 10 Ω isolation configurations.
+
+The observed power-cycling transients and absence of dedicated DC fault protection remain important limitations. Temporary series resistors and connecting headphones only after stabilization were used to reduce risk during listening tests; these measures do not replace a proper protection circuit.
+
+Quantitative hardware THD+N, output impedance, noise, clipping threshold and sustained-load thermal performance have not yet been established. The extremely low simulated distortion and noise figures remain simulation results only.
+
+### Outcome
+
+Revision 2 has achieved functional single-channel hardware prototype status. The amplifier successfully reproduced music through the intended HD 600 headphones and delivered approximately 78 mW into the nominal 300 Ω dummy load without visually apparent clipping at the highest tested amplitude.
+
+This milestone establishes physical proof of concept rather than completion of the final stereo amplifier design.
+
+### Next Steps
+
+- Record the as-built component values and reconcile the physical circuit with the LTspice schematic, including R10, emitter resistors, base stoppers and output isolation resistance.
+- Repeat calibrated gain and frequency-response measurements using measured input and output amplitudes.
+- Investigate square-wave overshoot, input ringing and the static observed during dual-mono playback.
+- Repeat stability testing with representative capacitive loads and sustained sinusoidal excitation.
+- Characterize startup and shutdown transients at higher sampling rates and investigate supply-rail sequencing.
+- Develop output muting and DC fault protection before unprotected headphone operation.
+- Measure output impedance, clipping threshold, noise and harmonic distortion using suitable instrumentation.
+- Construct and independently validate the second amplifier channel, then evaluate stereo operation.
+- Proceed to PCB design following resolution of the remaining stability and protection issues.
+
+**Status:** Functional single-channel prototype and first headphone listening test completed successfully. Detailed characterization, protection circuitry, stereo implementation and PCB development pending.
