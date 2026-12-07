@@ -616,3 +616,255 @@ This milestone establishes physical proof of concept rather than completion of t
 - Proceed to PCB design following resolution of the remaining stability and protection issues.
 
 **Status:** Functional single-channel prototype and first headphone listening test completed successfully. Detailed characterization, protection circuitry, stereo implementation and PCB development pending.
+
+
+## 2026-12-06 — Protection Rev 1: Startup Muting, Relay Driver and Timer Reset
+
+### Objective
+
+Develop and independently validate a relay-based headphone protection subsystem for the Revision 2 Class AB amplifier. The design is intended to isolate the HD 600 headphones during startup and provide a common disconnection mechanism for subsequent DC fault detection.
+
+The previous hardware tests recorded startup excursions of approximately 1.88–1.90 Vpp and settling within approximately 120 ms into a nominal 300 Ω load.
+
+### Changes
+
+- Created `headphone-protection-rev1.asc` as a standalone LTspice development schematic.
+- Implemented a 39 kΩ / 100 µF RC startup timer with an LMx93 comparator representing the LM393.
+- Added a 1 MΩ / 1 MΩ timer voltage divider and a 30 kΩ / 10 kΩ reference divider to keep the comparator inputs within their intended common-mode range during normal powered operation.
+- Added a 10 kΩ open-collector output pull-up and a 2N7000 low-side relay driver with a 100 Ω gate resistor and 1 MΩ gate pull-down.
+- Initially represented the relay coil with a 576 Ω resistor, then introduced a provisional 500 mH series inductance and a 1N4007 flyback diode.
+- Modelled normally open relay contacts using a current-derived behavioural voltage source and a hysteretic voltage-controlled switch.
+- Added a second 2N7000 MOSFET with a 100 Ω discharge resistor, 100 Ω gate resistor and 100 kΩ gate pull-down to reset the timing capacitor.
+- Introduced a temporary fault pulse and switch to independently force relay disconnection and exercise timer reset.
+
+### Results
+
+#### Startup Timing and Relay Driver
+
+| Parameter | Theoretical / Nominal | Simulated (Approx.) |
+|---|---:|---:|
+| Supply voltage | 12 V | 12 V |
+| Timer charging time constant (unloaded) | 3.9 s | — |
+| Comparator reference | 3.0 V | 3.0 V |
+| Startup switching time | 2.73 s | 2.7185 s |
+| CTRL high with driver connected | ~12 V | 11.88 V |
+| Energized coil current | 20.83 mA | 20.7 mA |
+| Coil electrical time constant | 0.868 ms | Consistent with waveform |
+
+The comparator and MOSFET driver produced the intended switching response. Introducing the inductance changed the coil current from an approximately instantaneous transition to an exponential rise, while retaining the intended steady-state current.
+
+#### Inductive Switching and Flyback Protection
+
+A temporary forced shutdown was introduced at 3.5 s while the positive supply remained energized.
+
+| Parameter | With Flyback Diode | Without Flyback Diode |
+|---|---:|---:|
+| Peak simulated drain voltage | ~12.7 V | ~60 V |
+| Coil current immediately before shutdown | ~20.7 mA | ~20.7 mA |
+| Coil current decay with diode | ~2.7 ms | — |
+
+Removing the diode in simulation produced a substantial drain voltage excursion and ringing. The peak approached the nominal 60 V drain-source rating of the 2N7000, potentially indicating avalanche behaviour in the device model. The result demonstrates the importance of inductive suppression but does not establish actual avalanche energy or hardware reliability.
+
+The diode was restored after testing. Residual ringing may involve model parasitics or numerical integration effects; its physical significance has not been established.
+
+#### Relay Contact and Audio Switching Validation
+
+The relay contact model used a behavioural source proportional to coil current (`V=I(L1)*1000`) and the following switch model:
+
+```spice
+.model RELAY_SW SW(Ron=0.1 Roff=1G Vt=10 Vh=5)
+```
+
+The assumed pickup and dropout currents were 15 mA and 5 mA respectively. A 2 V peak, 1 kHz source represented the amplifier output, with a 10 Ω isolation resistor and 300 Ω dummy headphone load.
+
+The simulated load remained disconnected until approximately 2.72 s, reproduced the input waveform while the relay was energized, and returned to near zero following the forced shutdown at 3.5 s. The expected connected load amplitude was approximately 1.935 V peak, calculated from the resistive divider.
+
+The coil inductance, contact resistance and pickup/dropout thresholds are provisional modelling assumptions. Mechanical travel, contact bounce and actual relay release times were not modelled.
+
+#### Rapid Capacitor Reset and Fault Recovery
+
+A temporary fault signal was applied using:
+
+```spice
+PULSE(0 5 3.5 1u 1u 1 10)
+```
+
+Initial reset testing failed because the pulse source negative terminal was floating. The differential control input of the test switch operated correctly, but the discharge MOSFET did not receive a valid ground-referenced gate voltage. Grounding the pulse source resolved the issue.
+
+| Event | Simulated Time (Approx.) |
+|---|---:|
+| Initial relay activation | 2.72 s |
+| Fault assertion | 3.50 s |
+| Timing capacitor discharge | Within approximately 50 ms |
+| Fault clearance | 4.50 s |
+| Relay reactivation | 7.21 s |
+| Restart delay | 2.71 s |
+
+The nominal discharge time constant is 10 ms, excluding MOSFET resistance and the existing charging path. The timer restarted following the fault rather than permitting immediate reconnection.
+
+### Analysis
+
+The protection architecture separates timing, switching and fault response from the audio amplification circuitry. The relay contacts are intended to be installed after the existing 10 Ω isolation resistor and outside the global feedback loop. A future stereo implementation can share one DPDT relay, timer and driver while independently monitoring each amplifier output.
+
+The startup delay provides substantial margin relative to the previously observed amplifier settling time. The forced shutdown and reset tests establish the intended response to an externally supplied fault signal but do not demonstrate automatic shutdown detection or reset during loss of the protection supply.
+
+Dedicated rail monitoring was deferred pending integrated power-cycling tests. A relay powered by the positive rail will eventually release on power loss, but whether it disconnects before the amplifier produces a shutdown transient remains unverified.
+
+### Outcome
+
+The startup muting, relay driver, inductive suppression and externally triggered reset subsystems have been functionally demonstrated in LTspice.
+
+### Next Steps
+
+- Interface the bipolar DC detector with the relay inhibit and active-high RESET nodes.
+- Select a physical signal relay and verify coil requirements, contact ratings and release timing.
+- Validate actual supply collapse, rapid power cycling and unequal rail sequencing; add shutdown or rail monitoring if required.
+- Verify discharge MOSFET current and gate drive under worst-case conditions.
+
+**Status:** Startup protection and externally triggered fault recovery validated in simulation. Automatic fault interface and hardware implementation pending.
+
+---
+
+## 2026-12-06 — Protection Rev 1: Bipolar DC Fault Detection and Threshold Optimization
+
+### Objective
+
+Develop an analog DC fault detector capable of identifying sustained positive and negative amplifier output offsets without interrupting normal audio playback. Optimize the nominal detection threshold for the intended 300 Ω headphone load and characterize response to sudden faults.
+
+### Changes
+
+- Initially implemented a 100 kΩ / 10 µF low-pass filter with a nominal cutoff frequency of 0.159 Hz.
+- Verified extraction of zero, positive and negative DC offsets from a 20 Hz sinusoidal signal.
+- Moved the detector into `dc-detection-dev.asc` to reduce simulation overhead from the relay and switching circuitry.
+- Replaced the initial filter with a combined low-pass and resistive level-shifting network.
+- Implemented a bipolar window comparator using two LMx93 comparator models with shared open-collector outputs and a 10 kΩ pull-up.
+- Generated comparator thresholds from the same 12 V supply as the level-shifting network.
+- Corrected reversed input connections on the lower-limit comparator following initial negative-fault and normal-audio tests.
+- Evaluated continuous low-frequency signals, delayed bass onset and short bass bursts.
+- Increased the nominal amplifier-referred fault threshold from ±100 mV to ±200 mV following false triggering at high audio amplitudes.
+- Characterized dynamic fault response using a stepped behavioural voltage source and automated LTspice transient measurements.
+
+### Results
+
+#### DC Extraction and Level Shifting
+
+The original 100 kΩ / 10 µF filter produced approximately ±16 mV of residual steady-state ripple for a 2 V peak, 20 Hz signal. Applied DC offsets of ±1 V were retained at the filter output.
+
+The revised network uses 30 kΩ from VAMP to VDC, 30 kΩ from the positive supply to VDC, 15 kΩ from VDC to ground and a 100 µF capacitor from VDC to ground.
+
+Under nominal 12 V supply conditions, the steady-state relationship is:
+
+`VDC = 3 V + 0.25 × VAMP_DC`
+
+| Parameter | Nominal Value |
+|---|---:|
+| Equivalent filter resistance | 7.5 kΩ |
+| Filter time constant | 750 ms |
+| Cutoff frequency | 0.212 Hz |
+| Zero-offset operating point | 3.0 V |
+| DC scaling factor | 0.25 V/V |
+
+| Applied DC Offset | Simulated Mean VDC | Approximate Residual Ripple |
+|---|---:|---:|
+| −1 V | 2.750 V | ±5.3 mV |
+| 0 V | 3.000 V | ±5.3 mV |
+| +1 V | 3.250 V | ±5.3 mV |
+
+The level shift permits bipolar output monitoring using comparators operated from +12 V and ground. Initial tests used a constant supply; input behaviour during supply collapse remains unverified.
+
+#### Window Comparator Validation
+
+The initial comparator window was 2.975–3.025 V, equivalent to an amplifier-referred DC threshold of ±100 mV.
+
+The upper comparator compares VHIGH at its non-inverting input against VDC at its inverting input. The lower comparator compares VDC at its non-inverting input against VLOW at its inverting input. Both open-collector outputs share the DC_OK node.
+
+Initial testing identified reversed lower-comparator inputs. Following correction, the detector produced a high output during normal audio and a low output for both positive and negative 1 V offsets.
+
+Dynamic ±1 V fault tests at the initial threshold produced visually estimated detection delays of approximately 68 ms and 85 ms for positive and negative faults respectively.
+
+#### Bass Immunity and Threshold Optimization
+
+| Test Signal | Initial ±100 mV Threshold | Revised ±200 mV Threshold |
+|---|---|---|
+| 2 V peak, 20 Hz | No visible false triggering | Not separately repeated |
+| 5 V peak, 20 Hz | Brief initial false triggering | Not separately repeated |
+| 7.07 V peak, 20 Hz | Initial false triggering for ~0.8 s | No visible false triggering |
+| 9 V peak, 20 Hz | Initial false triggering for ~2.1 s | No visible false triggering |
+| 7.07 V peak, 10 Hz | Continuous false triggering | Initial false triggering for ~0.75 s |
+| 7.07 V peak, delayed 20 Hz onset | Not tested | No visible false triggering |
+| 7.07 V peak, 250 ms, 20 Hz burst | Not tested | No visible false triggering |
+
+Durations were estimated visually from the submitted transient plots. The delayed onset and burst began at 2 s following silence.
+
+The wider window was selected as a provisional compromise between fault sensitivity and immunity to large low-frequency audio signals. At a nominal 300 Ω load, a sustained 200 mV DC voltage corresponds to approximately 0.133 mW of resistive dissipation; this calculation does not establish a safe DC exposure rating for the actual headphones.
+
+#### Dynamic Fault Response — Revised Threshold
+
+The following behavioural source applied a DC step at 2 s while retaining a 2 V peak, 20 Hz audio signal:
+
+```spice
+V=2*sin(2*pi*20*time)+if(time>2,{Vfault},0)
+```
+
+```spice
+.step param Vfault list -12 -5 -1 1 5 12
+.tran 0 3 0 100u
+.meas tran Ttrip WHEN V(dc_ok)=6 FALL=1 TD=2
+.meas tran Tdelay PARAM Ttrip-2
+```
+
+| Applied DC Fault | Measured Trip Time (s) | Simulated Detection Delay | Ideal Calculated Delay |
+|---|---:|---:|---:|
+| −12 V | 2.012811 | 12.81 ms | 12.61 ms |
+| −5 V | 2.032777 | 32.78 ms | 30.62 ms |
+| −1 V | 2.149564 | 149.56 ms | 167.36 ms |
+| +1 V | 2.163841 | 163.84 ms | 167.36 ms |
+| +5 V | 2.027434 | 27.43 ms | 30.62 ms |
+| +12 V | 2.012564 | 12.56 ms | 12.61 ms |
+
+The ideal calculation assumes a pure DC step, nominal components and a 750 ms filter time constant. Residual audio ripple and comparator model behaviour can account for differences in detection timing.
+
+Nominal rail-level DC faults were detected within approximately 13 ms under the tested conditions. These measurements end at the DC_OK transition through 6 V and exclude fault-interface propagation, coil discharge and mechanical relay release. The ideal test source can exceed the physical amplifier rails when audio is superimposed on a ±12 V offset; the test is a detector stimulus rather than a model of a specific amplifier failure.
+
+#### Provisional Component Configuration
+
+| Component / Function | Value |
+|---|---|
+| R2 — audio sensing resistor | 30 kΩ |
+| R4 — positive level-shift resistor | 30 kΩ |
+| R5 — ground level-shift resistor | 15 kΩ |
+| C1 — detection filter capacitor | 100 µF |
+| R6 — upper reference resistor | 35.8 kΩ |
+| R7 — reference window resistor | 400 Ω |
+| R8 — lower reference resistor | 11.8 kΩ |
+| R9 — DC_OK pull-up | 10 kΩ |
+| U1, U2 | LMx93 (LM393 equivalent model) |
+| Supply | +12 V DC |
+| VHIGH / VLOW | 3.050 V / 2.950 V |
+| Nominal amplifier-referred DC threshold | ±200 mV |
+
+Component identifiers refer to the standalone DC detection schematic and may change during integration.
+
+### Analysis
+
+The combined filtering and level-shifting network successfully attenuated the tested audio signals while preserving the DC component in a range suitable for a single-supply window comparator. Widening the detection threshold resolved the observed 20 Hz false triggering at the tested amplitudes. High-amplitude 10 Hz onset remains a limitation.
+
+The narrow comparator-level window of ±50 mV requires evaluation of resistor ratio tolerances, comparator offset and input bias current, capacitor leakage and capacitance variation. In particular, leakage through the 100 µF capacitor may shift the nominal detection voltage. Hysteresis or other measures may be required to prevent chatter near the detection boundaries.
+
+The current DC_OK output is active-low on fault. The intended integration will permit the open-collector detector outputs to inhibit the shared relay control and generate an active-high timer reset. This interface has not yet been implemented or tested.
+
+### Outcome
+
+Independent startup protection and bipolar DC detection subsystems have both achieved nominal simulation proof of concept. A ±200 mV amplifier-referred detection threshold has been provisionally selected for integration.
+
+### Next Steps
+
+- Implement the automatic fault interface connecting DC_OK to relay inhibition and timer reset.
+- Evaluate component tolerances, capacitor leakage, comparator offset and threshold hysteresis.
+- Retest fault onset, sustained faults and fault clearance with the integrated protection circuit.
+- Verify power-on, power-off, brief power interruptions and asymmetric rail collapse; reconsider dedicated shutdown detection if needed.
+- Integrate protection with the actual Class AB amplifier and repeat audio stability and transient tests.
+- Extend DC detection independently to both stereo channels while sharing one relay and startup timer.
+- Select hardware components and validate the complete protection circuit into dummy loads before connecting headphones.
+
+**Status:** Nominal standalone protection subsystems validated in LTspice. Automatic fault interface, integrated power-cycling validation, component tolerance characterization and physical implementation pending.

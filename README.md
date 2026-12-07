@@ -4,7 +4,7 @@ An independent engineering project focused on the design, simulation, prototypin
 
 ![Revision 2 breadboard prototype](docs/images/rev2-breadboard.jpg)
 
-*Revision 2 single-channel breadboard prototype following successful DC validation, preliminary AC characterization, and functional headphone listening tests.*
+**Revision 2 single-channel breadboard prototype following successful DC validation, preliminary AC characterization, and functional headphone listening tests.**
 
 ## Overview
 
@@ -12,10 +12,9 @@ The amplifier combines an NE5532 operational amplifier with a discrete complemen
 
 The project explores analog circuit design, transistor biasing, negative feedback, thermal stability, circuit simulation, hardware debugging, electronic instrumentation, and PCB development.
 
-The current design is optimized around the Sennheiser HD 600 and its nominal impedance of 300 Ω. A functional single-channel breadboard prototype has been constructed and validated through preliminary electrical measurements and listening tests. Stereo implementation remains in development.
+The current design is optimized around the Sennheiser HD 600 and its nominal impedance of 300 Ω. A functional single-channel breadboard prototype has been constructed and validated through preliminary electrical measurements and listening tests. Stereo implementation remains in development. Independent startup muting and bipolar DC fault detection subsystems have been designed and provisionally validated in LTspice; their integration and physical validation remain pending.
 
 ## Design Objectives
-
 | Parameter | Target |
 |---|---|
 | Amplifier topology | Op-amp with discrete Class AB output stage |
@@ -31,11 +30,12 @@ The current design is optimized around the Sennheiser HD 600 and its nominal imp
 | Quiescent current | Adjustable, targeting 5 mA |
 | DC output offset | < 5 mV magnitude |
 | THD+N | < 0.01% |
+| Startup muting delay | Approximately 2.7 s |
+| Nominal DC fault threshold | ±200 mV at amplifier output |
 
 These specifications represent design objectives rather than verified final hardware performance.
 
 ## Circuit Architecture
-
 - NE5532 operational amplifier voltage gain stage
 - BD139/BD140 complementary emitter-follower output stage
 - Adjustable 2N3904 VBE multiplier for quiescent current control
@@ -48,6 +48,10 @@ These specifications represent design objectives rather than verified final hard
 
 The component values above describe the provisional Revision 2 design. Final as-built component values and feedback/output isolation configuration remain subject to verification against the physical prototype.
 
+### Headphone Protection (in development)
+
+The proposed protection architecture uses an RC timer, LM393 comparators, a 2N7000 relay driver, flyback diode and rapid timing-capacitor discharge circuit. A level-shifted low-pass filter and window comparator detect positive and negative DC faults upstream of the relay. A normally open DPDT relay is intended to disconnect both stereo channels using a shared driver, with independent DC sensing for each channel. The automatic fault interface and shutdown behaviour remain to be validated.
+
 ## Design Revisions
 
 ### Rev 1.0 — Initial Prototype
@@ -59,7 +63,6 @@ Circuit simulation and breadboard experimentation identified limitations in quie
 ### Rev 2.0 — High-Impedance Redesign
 
 The second revision targets a nominal 300 Ω headphone load and introduces:
-
 - Adjustable quiescent current through a VBE multiplier
 - Increased emitter degeneration
 - Improved bias adjustment and thermal behaviour
@@ -78,7 +81,6 @@ Functional listening tests were successfully conducted using the Sennheiser HD 6
 ### Simulation
 
 The Revision 2 circuit has undergone LTspice characterization, including:
-
 - DC operating point analysis
 - Uniform and differential temperature sweeps
 - Transient response analysis
@@ -93,12 +95,32 @@ The Revision 2 circuit has undergone LTspice characterization, including:
 
 Simulation results informed component selection and design modifications prior to physical implementation. Some measurements were performed on intermediate configurations and remain subject to confirmation using the finalized circuit. Simulated distortion and noise results do not represent verified hardware performance.
 
+### Headphone Protection Simulation (December 6, 2026)
+
+Startup muting and bipolar DC detection were developed in separate LTspice schematics (`headphone-protection-rev1.asc` and `dc-detection-dev.asc`). Nominal simulation results are summarized below.
+
+| Parameter | Simulation result |
+|---|---:|
+| Initial timer activation | 2.7185 s |
+| Relay coil current | Approximately 20.7 mA |
+| Peak MOSFET drain voltage with flyback diode | Approximately 12.7 V |
+| Peak MOSFET drain voltage without flyback diode | Approximately 60 V |
+| Recovery delay following externally triggered reset | Approximately 2.71 s |
+| Nominal DC detection threshold | ±200 mV |
+| DC filter time constant | 750 ms |
+| DC filter cutoff frequency | 0.212 Hz |
+| ±1 V DC fault detection | 149.56–163.84 ms |
+| ±5 V DC fault detection | 27.43–32.78 ms |
+| ±12 V DC fault detection | 12.56–12.81 ms |
+| Highest tested 20 Hz amplitude without visible false triggering | 9 V peak |
+
+Dynamic fault measurements used a 2 V peak, 20 Hz sinusoidal signal with a DC step introduced at 2 s. The reported times measure comparator output response, not physical headphone disconnection. The relay coil inductance and contact thresholds are provisional simulation assumptions. Delayed 20 Hz onset and a 250 ms bass burst at 7.07 V peak passed nominal testing; a 7.07 V peak, 10 Hz signal produced initial false triggering. Component tolerances, capacitor leakage, comparator offset, mechanical relay release, power cycling and automatic fault integration remain unverified.
+
 ### Physical Prototype
 
 Preliminary DC and AC characterization of the single-channel Revision 2 breadboard prototype has been completed using a programmable bench power supply, digital multimeter, oscilloscope, and function generator.
 
 #### DC and Thermal Characterization
-
 | Parameter | Preliminary Hardware Result |
 |---|---:|
 | Initial NPN emitter resistor voltage | 25.1 mV |
@@ -120,7 +142,6 @@ The prototype demonstrated bounded bias drift during a 10-minute idle warm-up te
 #### AC Performance Characterization
 
 Test conditions: nominal ±12 V supply, 300 Ω resistive dummy load, and a 1 kHz sinusoidal input unless otherwise specified.
-
 | Parameter | Preliminary Hardware Result |
 |---|---:|
 | Nominal voltage gain | Approximately 1.96 V/V |
@@ -135,7 +156,6 @@ Test conditions: nominal ±12 V supply, 300 Ω resistive dummy load, and a 1 kHz
 | Visible crossover distortion | None at tested amplitudes |
 
 The following output amplitudes were recorded with a nominal 500 mVpp sinusoidal generator setting:
-
 | Frequency | Output Voltage (Vpp) |
 |---:|---:|
 | 20 Hz | 0.992 V |
@@ -149,7 +169,6 @@ The five-point sweep exhibited approximately 0.285 dB of peak-to-peak output amp
 The highest tested output was limited by the available function generator setting of 7 Vpp. The amplifier's actual clipping threshold has not yet been established. RMS voltage, power, and load current were calculated from the measured peak-to-peak voltage, assuming a sinusoidal waveform and nominal load resistance.
 
 #### Stability and Transient Response
-
 | Parameter | Preliminary Hardware Observation |
 |---|---|
 | Idle oscillation | No sustained oscillation detected above the measurement noise floor |
@@ -183,7 +202,6 @@ The prototype does not yet incorporate dedicated headphone fault protection and 
 ### Remaining Performance Characterization
 
 The following parameters remain to be verified in physical hardware:
-
 - Input-referenced frequency response and voltage gain
 - Maximum unclipped output voltage and power
 - Output impedance across the audible frequency range
@@ -194,7 +212,6 @@ The following parameters remain to be verified in physical hardware:
 - Startup/shutdown muting and DC fault protection
 
 ## Development Roadmap
-
 - [x] Establish preliminary design requirements
 - [x] Research amplifier topologies
 - [x] Simulate individual amplifier stages
@@ -216,7 +233,14 @@ The following parameters remain to be verified in physical hardware:
 - [x] Conduct initial headphone listening tests
 - [ ] Verify as-built component values and update the schematic
 - [ ] Optimize transient response and feedback stability
-- [ ] Implement startup/shutdown muting and DC fault protection
+- [x] Simulate startup timer, relay driver and flyback protection
+- [x] Simulate rapid capacitor reset and delayed recovery using an external fault signal
+- [x] Simulate bipolar DC detection and characterize nominal fault response
+- [x] Perform nominal bass immunity testing and provisional threshold optimization
+- [ ] Validate protection component tolerances and capacitor leakage
+- [ ] Integrate automatic fault interface and protection subsystems
+- [ ] Validate shutdown muting, power cycling and physical relay operation
+- [ ] Implement and validate headphone protection in hardware
 - [ ] Characterize maximum unclipped output voltage
 - [ ] Characterize physical output impedance
 - [ ] Quantitatively characterize THD+N and output noise
@@ -229,7 +253,6 @@ The following parameters remain to be verified in physical hardware:
 - [ ] Design and manufacture enclosure
 
 ## Repository Structure
-
 | Directory | Description |
 |---|---|
 | `simulation/` | LTspice schematics, circuit experiments, and component models |
@@ -240,19 +263,18 @@ The following parameters remain to be verified in physical hardware:
 | `enclosure/` | Mechanical design and manufacturing files |
 
 ## Tools and Equipment
-
 - LTspice — circuit simulation
 - KiCad — schematic capture and PCB design
 - Hantek DSO2D15 — 150 MHz digital storage oscilloscope with integrated arbitrary/function waveform generator
 - Korad KD3303P — programmable bench power supply
 - Digital multimeter — DC and resistance measurements
 - Resistive and capacitive dummy loads — hardware characterization
-- Fedora Linux — development and audio testing
+- Linux (Fedora / CachyOS) — development and audio testing
 - Sennheiser HD 600 — functional audio validation
 
 ## Project Status
 
-**Rev 2.0 — Functional Hardware Prototype | November 2026**
+****Rev 2.0 — Functional Hardware Prototype and Protection Development | December 2026****
 
 Initial simulation characterization, physical DC validation, preliminary AC characterization, and functional audio testing of the revised single-channel amplifier have been completed.
 
@@ -260,7 +282,7 @@ The prototype has demonstrated consistent output amplitude at representative fre
 
 Successful listening tests using the Sennheiser HD 600 have established physical proof of concept.
 
-Current development focuses on transient response optimization, headphone protection circuitry, quantitative performance characterization, and stereo implementation prior to custom PCB development.
+Independent startup protection and bipolar DC detection simulations have been completed under nominal test conditions. Current development focuses on their automatic fault interface, integration, tolerance and power-cycling validation, followed by physical protection implementation, transient response optimization, quantitative performance characterization, and stereo implementation prior to custom PCB development.
 
 ## License
 
