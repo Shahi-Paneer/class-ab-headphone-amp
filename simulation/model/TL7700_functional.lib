@@ -1,0 +1,35 @@
+
+* TL7700 functional approximation
+* Based on TI datasheet SLVS220G
+* Not an official manufacturer model
+
+.SUBCKT TL7700 VCC SENSE CT RESET GND
+
+* Internal comparator and hysteresis
+VLOGIC LOGIC GND 1
+RLOGIC LOGIC BAD 10k
+SCOMP BAD GND SENSE GND TL_COMP
+
+.model TL_COMP SW(Ron=1 Roff=1G Vt=0.5 Vh=50u)
+
+* Sense input hysteresis current
+BSENSE SENSE GND I=2.5u*V(BAD,GND)*if(V(VCC,GND)>1.8,1,0)
+
+* Timing capacitor charging current
+BCHARGE VCC CT I=15u*limit((1.6-V(CT,GND))/0.1,0,1)*if(V(VCC,GND)>1.8,1,0)
+
+* Timing capacitor discharge
+BDIS DIS GND V=if(V(VCC,GND)>1.8,V(BAD,GND),0)
+SDIS CT GND DIS GND TL_DIS
+RLEAK CT GND 1G
+
+.model TL_DIS SW(Ron=100 Roff=1G Vt=0.5 Vh=0.01)
+
+* Active-low open-collector output
+BOUT OUTCTRL GND V=if(V(VCC,GND)>1.8,if(V(BAD,GND)>0.5,1,if(V(CT,GND)<1.5,1,0)),0)
+
+SOUT RESET GND OUTCTRL GND TL_OUT
+
+.model TL_OUT SW(Ron=100 Roff=1G Vt=0.5 Vh=0.01)
+
+.ENDS TL7700

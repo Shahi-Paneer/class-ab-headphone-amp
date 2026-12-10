@@ -12,7 +12,7 @@ The amplifier combines an NE5532 operational amplifier with a discrete complemen
 
 The project explores analog circuit design, transistor biasing, negative feedback, thermal stability, circuit simulation, hardware debugging, electronic instrumentation, and PCB development.
 
-The current design is optimized around the Sennheiser HD 600 and its nominal impedance of 300 Ω. A functional single-channel breadboard prototype has been constructed and validated through preliminary electrical measurements and listening tests. Stereo implementation remains in development. Independent startup muting and bipolar DC fault detection subsystems have been designed and provisionally validated in LTspice; their integration and physical validation remain pending.
+The current design is optimized around the Sennheiser HD 600 and its nominal impedance of 300 Ω. A functional single-channel breadboard prototype has been constructed and validated through preliminary electrical measurements and listening tests. Stereo implementation remains in development. Startup muting, bipolar DC fault detection, automatic timer reset and relay switching have been integrated and nominally validated in LTspice. A behavioural power-good reset block has resolved an observed rapid power-cycling limitation in simulation. Implementation using a dedicated TL7700CP supervisor and physical protection validation remain pending.
 
 ## Design Objectives
 | Parameter | Target |
@@ -30,7 +30,8 @@ The current design is optimized around the Sennheiser HD 600 and its nominal imp
 | Quiescent current | Adjustable, targeting 5 mA |
 | DC output offset | < 5 mV magnitude |
 | THD+N | < 0.01% |
-| Startup muting delay | Approximately 2.7 s |
+| Startup muting delay | Approximately 2.7 s nominal timer delay after protection conditions clear |
+| Minimum restart delay after power restoration | Approximately 2.7 s or longer |
 | Nominal DC fault threshold | ±200 mV at amplifier output |
 
 These specifications represent design objectives rather than verified final hardware performance.
@@ -50,7 +51,11 @@ The component values above describe the provisional Revision 2 design. Final as-
 
 ### Headphone Protection (in development)
 
-The proposed protection architecture uses an RC timer, LM393 comparators, a 2N7000 relay driver, flyback diode and rapid timing-capacitor discharge circuit. A level-shifted low-pass filter and window comparator detect positive and negative DC faults upstream of the relay. A normally open DPDT relay is intended to disconnect both stereo channels using a shared driver, with independent DC sensing for each channel. The automatic fault interface and shutdown behaviour remain to be validated.
+The integrated protection architecture uses LM393 comparators (LMx93 models), a level-shifted low-pass filter and bipolar window comparator, a 39 kΩ / 100 µF startup timer, 2N7000 MOSFET fault logic and relay driver, and inductive flyback suppression. The detector continuously monitors the amplifier output upstream of the relay. A fault pulls the shared open-collector DC_OK node low, asserts active-high RESET, inhibits the relay driver and discharges the timing capacitor. Fault clearance initiates a fresh timer cycle.
+
+A provisional passive discharge diode and 47 Ω resistor assist timer discharge during supply collapse. A behavioural undervoltage detector and recovery hold have been validated in the integrated simulation. The through-hole TL7700CP supply supervisor has been selected to replace that idealized power-good block; its custom functional SPICE model has been added but the standalone circuit has not yet been wired or tested.
+
+A normally open DPDT relay is intended to disconnect both stereo channels after their output isolation resistors, using a shared timer and driver with independent DC sensing for each channel. The current single-channel protection simulation uses an ideal amplifier output source and an electrical approximation of the relay. Actual amplifier shutdown transients, independent negative-rail failure, component tolerances and physical protection performance remain unverified.
 
 ## Design Revisions
 
@@ -114,7 +119,52 @@ Startup muting and bipolar DC detection were developed in separate LTspice schem
 | ±12 V DC fault detection | 12.56–12.81 ms |
 | Highest tested 20 Hz amplitude without visible false triggering | 9 V peak |
 
-Dynamic fault measurements used a 2 V peak, 20 Hz sinusoidal signal with a DC step introduced at 2 s. The reported times measure comparator output response, not physical headphone disconnection. The relay coil inductance and contact thresholds are provisional simulation assumptions. Delayed 20 Hz onset and a 250 ms bass burst at 7.07 V peak passed nominal testing; a 7.07 V peak, 10 Hz signal produced initial false triggering. Component tolerances, capacitor leakage, comparator offset, mechanical relay release, power cycling and automatic fault integration remain unverified.
+Dynamic fault measurements used a 2 V peak, 20 Hz sinusoidal signal with a DC step introduced at 2 s. The reported times measure comparator output response, not physical headphone disconnection. The relay coil inductance and contact thresholds are provisional simulation assumptions. Delayed 20 Hz onset and a 250 ms bass burst at 7.07 V peak passed nominal testing; a 7.07 V peak, 10 Hz signal produced initial false triggering. Component tolerances, capacitor leakage, comparator offset and mechanical relay release remain unverified. These standalone results precede the integrated testing described below.
+
+### Integrated Headphone Protection Simulation (December 8–9, 2026)
+
+The startup timer and DC detector were rebuilt in a unified schematic with a transistor-based automatic fault interface. Simulated relay contacts isolate a 300 Ω dummy load through the existing 10 Ω output isolation resistor. The initial ±100 mV reference window was corrected to the intended ±200 mV threshold before final fault characterization.
+
+| Applied DC Fault | Simulated Coil Dropout Delay |
+|---:|---:|
+| −12 V | 13.786 ms |
+| −5 V | 33.693 ms |
+| −1 V | 149.648 ms |
+| +1 V | 165.341 ms |
+| +5 V | 28.850 ms |
+| +12 V | 13.763 ms |
+
+Test conditions: 2 V peak, 20 Hz audio with a DC offset applied from 8 s to 9 s, nominal +12 V protection supply, and measured comparator references of 3.050339 V and 2.950339 V. All six nominal cases crossed the simulated relay dropout threshold and exhibited delayed audio recovery. The measurements end at the assumed 5 mA coil dropout threshold, not physical contact opening; mechanical travel and contact bounce are excluded. The ideal injected fault source can exceed the physical amplifier rails. The complete cold-start delay also includes DC filter settling and is longer than the standalone 2.7 s RC timer delay.
+
+#### Positive-Supply Collapse
+
+| Simulated Supply Fall Time (12 V to 0 V) | Coil Dropout Delay |
+|---:|---:|
+| 1 ms | 1.121 ms |
+| 10 ms | 1.284 ms |
+| 100 ms | 2.918 ms |
+| 500 ms | 9.790 ms |
+| 1 s | 17.029 ms |
+
+The integrated circuit disconnected its simulated load in all five collapse tests. The amplifier output was an independent ideal audio source, so these tests do not establish that actual relay contacts open before amplifier shutdown transients.
+
+#### Rapid Power Cycling and Power-Good Reset
+
+Rapid power cycling revealed incomplete discharge of the main timing capacitor. A passive diode discharge path improved the reset but did not restore the intended minimum delay following a 1 ms zero-voltage hold. An additional behavioural undervoltage detector and recovery timer were integrated through the shared DC_OK fault bus.
+
+| Zero-Voltage Hold | Original Restart Delay | With 47 Ω Discharge Path | With Behavioural Power-Good |
+|---:|---:|---:|---:|
+| 1 ms | 1.931 s | 2.277 s | 2.807 s |
+| 10 ms | 3.078 s | 3.078 s | 3.078 s |
+| 100 ms | 4.327 s | 4.327 s | 4.327 s |
+| 500 ms | 5.283 s | 5.283 s | 5.283 s |
+| 1 s | 5.585 s | 5.585 s | 5.585 s |
+
+Each interruption used 10 ms supply fall and rise ramps. Restart times were measured from full supply restoration to the assumed 15 mA coil pickup threshold. The behavioural block provided a 103.09 ms recovery hold and reduced the timing capacitor voltage to approximately 31.4 mV at release. All five nominal tests met the provisional minimum 2.7 s restart-delay criterion. Coil dropout occurred approximately 1.284 ms after the start of supply collapse in these tests.
+
+The TL7700CP (PDIP-8) has been selected for the physical power-good circuit. The proposed 100 kΩ / 4.75 kΩ sensing divider and 1 µF timing capacitor target approximately 11.03 V falling threshold, 11.28 V rising threshold and a 100 ms recovery hold. These are nominal calculations based on the [TI datasheet](https://www.ti.com/lit/ds/symlink/tl7700.pdf), not validated supervisor results. The preliminary custom model (`simulation/model/TL7700_functional.lib`) has been added; standalone wiring, model validation and integration are pending.
+
+Remaining protection work includes verifying the dedicated supervisor, independent negative-rail monitoring and brownout behaviour, comparator hysteresis and tolerance sensitivity, realistic amplifier power sequencing, physical relay selection and hardware validation. The current results do not establish safe unprotected headphone operation.
 
 ### Physical Prototype
 
@@ -197,7 +247,7 @@ Dual-mono playback was subsequently demonstrated using separate 350 Ω series re
 
 The temporary series resistors alter the effective output impedance and headphone frequency response. These listening tests establish functional proof of concept rather than quantitative audio performance or final sound quality. They do not constitute validation of independent stereo operation.
 
-The prototype does not yet incorporate dedicated headphone fault protection and is not intended for unrestricted use.
+The physical amplifier prototype does not yet incorporate the simulated headphone protection circuit and is not intended for unrestricted use.
 
 ### Remaining Performance Characterization
 
@@ -237,10 +287,19 @@ The following parameters remain to be verified in physical hardware:
 - [x] Simulate rapid capacitor reset and delayed recovery using an external fault signal
 - [x] Simulate bipolar DC detection and characterize nominal fault response
 - [x] Perform nominal bass immunity testing and provisional threshold optimization
-- [ ] Validate protection component tolerances and capacitor leakage
-- [ ] Integrate automatic fault interface and protection subsystems
-- [ ] Validate shutdown muting, power cycling and physical relay operation
-- [ ] Implement and validate headphone protection in hardware
+- [x] Integrate automatic fault interface, transistor-based logic and relay contact simulation
+- [x] Characterize integrated bipolar fault response at the intended ±200 mV threshold
+- [x] Characterize nominal positive-supply collapse and rapid power cycling
+- [x] Investigate passive timer discharge and validate behavioural power-good reset hold
+- [x] Select a breadboard-compatible TL7700CP supervisor and add a preliminary functional model
+- [ ] Wire and independently validate the TL7700 functional model
+- [ ] Integrate the dedicated supervisor and repeat fault and power-cycling tests
+- [ ] Validate brownout, repeated interruptions and independent negative-rail failure; add rail monitoring as required
+- [ ] Evaluate comparator hysteresis, protection component tolerances, capacitor leakage and audio immunity
+- [ ] Integrate protection with the actual amplifier simulation and verify startup/shutdown transients
+- [ ] Select a physical relay and verify contact timing, coil suppression and discharge current
+- [ ] Implement and validate headphone protection in hardware into dummy loads
+- [ ] Extend independent DC sensing to both stereo channels
 - [ ] Characterize maximum unclipped output voltage
 - [ ] Characterize physical output impedance
 - [ ] Quantitatively characterize THD+N and output noise
@@ -274,7 +333,7 @@ The following parameters remain to be verified in physical hardware:
 
 ## Project Status
 
-****Rev 2.0 — Functional Hardware Prototype and Protection Development | December 2026****
+**Rev 2.0 — Functional Hardware Prototype and Integrated Protection Simulation | December 9, 2026**
 
 Initial simulation characterization, physical DC validation, preliminary AC characterization, and functional audio testing of the revised single-channel amplifier have been completed.
 
@@ -282,7 +341,9 @@ The prototype has demonstrated consistent output amplitude at representative fre
 
 Successful listening tests using the Sennheiser HD 600 have established physical proof of concept.
 
-Independent startup protection and bipolar DC detection simulations have been completed under nominal test conditions. Current development focuses on their automatic fault interface, integration, tolerance and power-cycling validation, followed by physical protection implementation, transient response optimization, quantitative performance characterization, and stereo implementation prior to custom PCB development.
+The integrated single-channel protection circuit has demonstrated automatic bipolar DC fault detection, relay control, timer reset and delayed recovery in LTspice. Nominal positive-supply collapse and rapid cycling have been characterized, including a behavioural power-good reset that restored the minimum restart delay after short interruptions.
+
+As of December 9, the TL7700CP has been selected for through-hole prototyping and a preliminary functional model has been added. The immediate next step is to wire and validate the standalone supervisor before replacing the working behavioural power-good block. Dedicated supervisor integration, robustness testing, actual amplifier power sequencing, physical protection implementation, transient response optimization, quantitative performance characterization and stereo implementation remain pending prior to custom PCB development.
 
 ## License
 

@@ -868,3 +868,324 @@ Independent startup protection and bipolar DC detection subsystems have both ach
 - Select hardware components and validate the complete protection circuit into dummy loads before connecting headphones.
 
 **Status:** Nominal standalone protection subsystems validated in LTspice. Automatic fault interface, integrated power-cycling validation, component tolerance characterization and physical implementation pending.
+
+---
+
+## 2026-12-08 — Protection Integration: Automatic Fault Response and Relay Switching
+
+### Objective
+
+Integrate the independently developed startup muting and bipolar DC fault detection subsystems into a single protection schematic. Replace the externally generated fault pulse with automatic fault detection and characterize the resulting simulated headphone disconnection and recovery behaviour.
+
+### Changes
+
+- Rebuilt the two protection schematics in a common LTspice development schematic (`Draft1.asc` / `Draft1.raw` during testing), retaining separate functional sections for DC sensing, timing, fault logic and relay control.
+- Resolved missing LMx93 symbol references after copying components by adding the parent `simulation/` directory to the LTspice symbol search path. The schematic references `model\LMx93`, while the model and custom symbol reside in `simulation/model/`.
+- Recreated the 30 kΩ / 30 kΩ / 15 kΩ level-shifting network and 100 µF DC filter, along with the two LMx93 window comparators and shared 10 kΩ pull-up at DC_OK.
+- Recreated the 39 kΩ / 100 µF startup timer, 1 MΩ / 1 MΩ sense divider, 30 kΩ / 10 kΩ reference divider and third LMx93 comparator. Corrected an initial wiring error in which the reference divider was fed by VTIMER rather than the positive supply.
+- Added M1 (2N7000) to discharge the timing capacitor through 100 Ω, with a 100 Ω gate resistor and 100 kΩ gate pull-down. Verified timer reset independently using a temporary pulse source.
+- Added M2 (2N7000) to immediately inhibit the timer comparator output (CTRL, labelled CNTRL in the integrated schematic) during a fault, without waiting for VTIMER to discharge.
+- Initially generated active-high RESET from DC_OK using a behavioural inverter. Replaced the ideal inverter with M3 (2N7000), a 10 kΩ drain pull-up, 100 Ω gate resistor and 1 MΩ gate pull-down.
+- Reintroduced the M4 low-side relay driver, 576 Ω / 500 mH provisional coil model and 1N4007 flyback diode.
+- Reintroduced the normally open relay contact model, 10 Ω output isolation resistor and 300 Ω dummy load. The DC sensing branch remains connected directly to VAMP upstream of the contacts, independently of the load switching path.
+- Corrected the reference divider from the earlier ±100 mV configuration to the intended nominal ±200 mV configuration.
+
+### Results
+
+#### Automatic Fault Inhibition and Recovery
+
+The initial integrated test used a 2 V peak, 20 Hz sinusoidal source with a temporary −1 V DC offset applied from 8 s to 9 s. The behavioural inverter used during development was:
+
+```spice
+V=if(V(DC_OK)<6,5,0)
+```
+
+A low DC_OK asserted RESET, activating both the capacitor discharge and relay inhibit MOSFETs. Fault clearance allowed a new timer charging cycle rather than immediate reconnection.
+
+| Parameter | Initial integrated test (approx.) |
+|---|---:|
+| Initial stable DC_OK assertion | 3.75 s |
+| Initial CTRL activation | 6.43 s |
+| Fault detection | 8.08 s |
+| Stable DC_OK recovery | 10.65 s |
+| CTRL reactivation | 13.32 s |
+| RESET asserted, MOSFET inverter | 10.9 V |
+| Energized relay coil current | 20.7 mA |
+
+These observations were made before correcting the reference divider to the ±200 mV window. Comparator chatter was visible during startup and recovery as residual audio ripple crossed the detection boundary. The relay remained inhibited throughout these settling intervals at the examined time scale.
+
+#### Numerical Convergence
+
+After replacing the behavioural inverter with M3, the transient analysis stalled near 3.4696 s using the normal solver and trapezoidal integration. The error log reported successful operating-point convergence through Gmin stepping, followed by repeated tolerance relaxation at timesteps on the order of 10⁻¹⁴ s during comparator switching.
+
+Changing the integration method resolved the observed stall:
+
+```spice
+.options method=gear
+```
+
+The physical-component inverter then reproduced the intended fault response and recovery. The apparent CTRL voltage spikes observed in the earlier plot were reduced. Gear integration introduces numerical damping; this result does not independently establish physical stability or eliminate the need to investigate comparator chatter.
+
+#### Relay Contact Integration and Fault Sweep
+
+The relay contact model retained the previous electrical assumptions:
+
+```spice
+V=I(L1)*1000
+.model RELAY_SW SW(Ron=0.1 Roff=1G Vt=10 Vh=5)
+```
+
+The simulated pickup and dropout thresholds are 15 mA and 5 mA. The audio path consists of VAMP, a 10 Ω isolation resistor, the normally open contact and a 300 Ω load. The connected load is expected to receive approximately 96.7% of the source voltage under this resistive model.
+
+An initial integrated fault sweep produced unexpectedly short response times. Reference measurements of approximately 3.02534 V and 2.97534 V confirmed that the older ±100 mV threshold had been carried into the rebuilt schematic. The divider was corrected from 35.9 kΩ / 200 Ω / 11.9 kΩ to 35.8 kΩ / 400 Ω / 11.8 kΩ.
+
+| Parameter | Final nominal simulation |
+|---|---:|
+| VHIGH at 7 s | 3.050339 V |
+| VLOW at 7 s | 2.950339 V |
+| Window width | 100.000 mV |
+| Amplifier-referred nominal window | ±200 mV |
+
+The final integrated sweep used:
+
+```spice
+V=2*sin(2*pi*20*time)+if(time>8,if(time<9,{Vfault},0),0)
+.step param Vfault list -12 -5 -1 1 5 12
+.meas tran Tdisconnect WHEN I(L1)=5m FALL=1 TD=8
+.meas tran Tdelay PARAM Tdisconnect-8
+.meas tran Vupper FIND V(VHIGH) AT=7
+.meas tran Vlower FIND V(VLOW) AT=7
+```
+
+| Applied DC Fault | Initial ±100 mV Window Delay | Corrected ±200 mV Window Delay | Previous Standalone Detector Delay |
+|---|---:|---:|---:|
+| −12 V | 6.350 ms | 13.786 ms | 12.81 ms |
+| −5 V | 18.053 ms | 33.693 ms | 32.78 ms |
+| −1 V | 85.953 ms | 149.648 ms | 149.56 ms |
+| +1 V | 69.380 ms | 165.341 ms | 163.84 ms |
+| +5 V | 15.609 ms | 28.850 ms | 27.43 ms |
+| +12 V | 8.280 ms | 13.763 ms | 12.56 ms |
+
+All six corrected-threshold tests crossed the simulated relay dropout threshold. The VLOAD traces showed initial muting, audio transmission after startup, disconnection during sustained faults and delayed recovery. The combined startup delay was approximately 5.8 s in the corrected-window configuration, including detector settling; the RC timer itself retains its approximately 2.7 s nominal delay.
+
+### Analysis
+
+The automatic fault interface has successfully combined DC detection, timer reset and relay inhibition using transistor-based logic. The corrected fault sweep agrees closely with the standalone detector results, although the tests were performed in different configurations and the difference cannot be attributed exclusively to relay coil discharge.
+
+The integrated measurements end at the assumed 5 mA coil dropout threshold and do not include physical relay travel, contact bounce or verified relay release time. The ideal amplifier source can exceed the supply rails during ±12 V fault injection. No actual amplifier fault behaviour or headphone exposure limit is established by these tests.
+
+Comparator chatter, tolerance sensitivity, capacitor leakage and model-dependent switching behaviour remain unresolved. The ±200 mV window is retained provisionally because of the previously observed low-frequency false triggering at the narrower threshold.
+
+### Outcome
+
+The core single-channel protection circuit has achieved integrated nominal LTspice proof of concept, including automatic bipolar DC fault inhibition, capacitor reset, relay contact switching and delayed recovery. No protection hardware has been constructed.
+
+### Next Steps
+
+- Characterize positive-supply collapse and rapid power interruptions.
+- Investigate partial supply collapse, independent negative-rail loss and amplifier rail sequencing.
+- Evaluate comparator hysteresis and component tolerances.
+- Integrate the protection subsystem with the actual Class AB amplifier simulation and subsequently validate in hardware.
+
+**Status:** Integrated core protection simulation completed under nominal fault conditions. Shutdown robustness and hardware implementation pending.
+
+---
+
+## 2026-12-09 — Protection Integration: Shutdown Characterization and Rapid Power Cycling
+
+### Objective
+
+Determine whether the integrated protection circuit disconnects the load during positive-supply collapse and reliably resets its startup timer following brief power interruptions.
+
+### Changes
+
+- Replaced the DC fault injection stimulus with a continuous 2 V peak, 20 Hz sinusoidal source.
+- Replaced the constant positive rail with a PWL source to characterize shutdown and restoration.
+- Introduced automated coil dropout, pickup, restart-delay and timing-capacitor voltage measurements.
+- Added a passive timer discharge branch (D2, 1N4007, and R26, initially 47 Ω) across the 39 kΩ charging resistor after observing incomplete timer reset during short power interruptions. The diode cathode faces VCC.
+- Swept the discharge resistance and subsequently retained 47 Ω for development of a dedicated power-good reset function.
+
+### Results
+
+#### Positive-Supply Collapse
+
+The supply was ramped from 12 V to 0 V beginning at 8 s. The simulated amplifier output remained an independent ideal audio source.
+
+```spice
+PWL(0 0 10m 12 8 12 {8+Tfall} 0 16 0)
+.step param Tfall list 1m 10m 100m 500m 1
+```
+
+| Supply Fall Time | Simulated Dropout Delay | Calculated Supply Voltage at Dropout |
+|---:|---:|---:|
+| 1 ms | 1.121 ms | 0 V |
+| 10 ms | 1.284 ms | 10.46 V |
+| 100 ms | 2.918 ms | 11.65 V |
+| 500 ms | 9.790 ms | 11.77 V |
+| 1 s | 17.029 ms | 11.80 V |
+
+The load was disconnected for all five simulated collapse profiles. Slower supply collapse produced dropout while the supply was still near its nominal voltage. A likely contributor is the mismatch between the supply-derived comparator references and the slowly changing DC sensing capacitor voltage; this mechanism was not independently isolated.
+
+The 1 ms supply-collapse test crossed the coil dropout threshold after the supply had already reached zero. These results therefore do not establish that relay contacts open before actual amplifier shutdown transients.
+
+#### Rapid Power Interruption — Initial Configuration
+
+The supply was ramped down over 10 ms, held at zero for Toff and then restored over 10 ms:
+
+```spice
+PWL(0 0 10m 12 8 12 8.01 0 {8.01+Toff} 0 {8.02+Toff} 12 16 12)
+.step param Toff list 1m 10m 100m 500m 1
+.tran 0 16 0 100u
+.meas tran Tdisconnect WHEN I(L1)=5m FALL=1 TD=8
+.meas tran Tdelay PARAM Tdisconnect-8
+.meas tran Tconnect WHEN I(L1)=15m RISE=1 TD=8
+.meas tran Trestart PARAM Tconnect-(8.02+Toff)
+.meas tran Vresidual FIND V(VTIMER) AT={8.02+Toff}
+```
+
+All five cases produced approximately 1.2843 ms dropout delay because the falling supply ramp was identical. The shortest interruption did not meet the intended minimum restart delay of approximately 2.7 s.
+
+| Zero-Voltage Hold | Original Residual VTIMER | Original Restart Delay | Residual With 47 Ω Diode Path | Restart With 47 Ω Diode Path |
+|---:|---:|---:|---:|---:|
+| 1 ms | 2.180 V | 1.931 s | 1.272 V | 2.277 s |
+| 10 ms | 2.183 V | 3.078 s | 0.502 V | 3.078 s |
+| 100 ms | 2.123 V | 4.327 s | 0.247 V | 4.327 s |
+| 500 ms | 1.886 V | 5.283 s | 0.198 V | 5.283 s |
+| 1 s | 1.633 V | 5.585 s | 0.170 V | 5.585 s |
+
+Residual voltages were measured at full supply restoration. Restart delay is measured from full restoration to the first simulated 15 mA coil pickup crossing. The 47 Ω path improved capacitor discharge but did not meet the minimum-delay criterion for the 1 ms hold.
+
+#### Passive Discharge Resistance Optimization
+
+The 1 ms zero-voltage hold was repeated with a stepped discharge resistance.
+
+| Discharge Resistance | Residual VTIMER | Restart Delay |
+|---:|---:|---:|
+| 10 Ω | 0.551 V | 2.531 s |
+| 22 Ω | 0.876 V | 2.419 s |
+| 33 Ω | 1.086 V | 2.344 s |
+| 47 Ω | 1.272 V | 2.277 s |
+
+Resistance assignments follow the ascending order inferred from the step results and the matching 47 Ω baseline. The original step-value mapping was not printed in the supplied measurement excerpt.
+
+Lower resistance improved discharge but none of the tested values achieved the full intended restart delay. Further reduction would increase discharge current and was not pursued. No hardware discharge-current rating or peak diode current was established. The ideal PWL supply can absorb discharge current; a real supply may not behave equivalently.
+
+### Analysis
+
+The existing circuitry provides encouraging simulated positive-supply dropout behaviour. However, rapid cycling exposes a limitation: the reset MOSFET loses gate drive during supply collapse and the main timing capacitor can retain sufficient charge to shorten the subsequent delay. Longer interruptions allow additional detector settling after restoration, masking the residual timer charge in the measured restart delay.
+
+A passive diode discharge path improves reset but cannot ensure that the main timer begins a fresh cycle. A dedicated power-good function that holds the existing reset circuitry active after the supply recovers was selected instead of further reducing the discharge resistance.
+
+### Outcome
+
+Nominal positive-supply shutdown behaviour was characterized over five fall times. A rapid-cycling restart weakness was identified and partially mitigated using a passive discharge path. The 47 Ω branch remains provisional pending power-good supervisor and hardware validation.
+
+### Next Steps
+
+- Develop an undervoltage detector and approximately 100 ms recovery hold.
+- Connect its fault output to the existing open-collector fault bus.
+- Repeat rapid power-cycling measurements and verify VTIMER at release.
+- Evaluate brownout and negative-rail loss separately.
+
+**Status:** Positive-supply collapse and rapid cycling characterized in simulation. Dedicated recovery hold required for reliable nominal restart timing.
+
+---
+
+## 2026-12-09 — Protection Integration: Power-Good Reset and Supervisor Selection
+
+### Objective
+
+Guarantee a fresh nominal startup delay following brief supply interruptions by holding the existing timer reset and relay inhibit circuitry active after supply restoration. Select a breadboard-compatible dedicated supervisor for subsequent implementation.
+
+### Changes
+
+- Added a labelled VCC net and developed an independent power-good block with an 11 V provisional undervoltage threshold.
+- Used a behavioural UV_BAD source, a 150 kΩ / 1 µF recovery network and a voltage-controlled discharge switch with 100 Ω on-resistance.
+- Generated PG_FAULT from the undervoltage state and the recovery capacitor voltage, using a 6 V release threshold.
+- Added M5 (2N7000), with 100 Ω gate resistance and 100 kΩ gate pull-down, to pull the existing DC_OK node low during a power fault. The shared fault logic drives M1 and M2 through the existing M3 inverter.
+- Retained the 47 Ω passive discharge path and repeated the five rapid power interruption tests.
+- Evaluated a dedicated supervisor approach in place of the ideal sources. A surface-mount TPS37/TPS3760 approach was considered but not selected because direct through-hole breadboard prototyping is preferred.
+- Selected the Texas Instruments TL7700CP (8-pin PDIP) and added a preliminary custom functional SPICE model (`simulation/model/TL7700_functional.lib`). Wiring and standalone validation were deferred at the end of the session.
+
+### Results
+
+#### Behavioural Power-Good Block
+
+The independent power-good logic was represented by:
+
+```spice
+V=if(V(VCC)<11,5,0)
+.model PG_SW SW(Ron=100 Roff=1G Vt=2.5 Vh=0.1)
+V=if(V(UV_BAD)>2.5,5,if(V(PG_DELAY)<6,5,0))
+```
+
+The recovery capacitor charges through 150 kΩ and discharges through the controlled switch when undervoltage is present. The nominal charging time constant is 150 ms, and the ideal half-supply crossing occurs after approximately 104 ms. The nominal discharge time constant is approximately 100 µs.
+
+The independent waveforms showed undervoltage detection, rapid recovery-capacitor discharge and delayed PG_FAULT release. Following integration through M5, the following measurements were added:
+
+```spice
+.meas tran Tpgclear WHEN V(PG_FAULT)=2.5 FALL=1 TD=8
+.meas tran Thold PARAM Tpgclear-(8.02+Toff)
+.meas tran Vtimerreset FIND V(VTIMER) AT=Tpgclear
+```
+
+| Zero-Voltage Hold | Restart Delay With Diode Only | Restart Delay With Power-Good | VTIMER at Full Restoration | VTIMER at PG_FAULT Release |
+|---:|---:|---:|---:|---:|
+| 1 ms | 2.277 s | 2.807 s | 1.236 V | 31.458 mV |
+| 10 ms | 3.078 s | 3.078 s | 0.486 V | 31.427 mV |
+| 100 ms | 4.327 s | 4.327 s | 0.240 V | 31.417 mV |
+| 500 ms | 5.283 s | 5.283 s | 0.195 V | 31.415 mV |
+| 1 s | 5.585 s | 5.585 s | 0.168 V | 31.414 mV |
+
+| Parameter | Simulation Result |
+|---|---:|
+| Dropout delay (all five cases) | 1.28435 ms |
+| Recovery hold after full supply restoration | 103.090 ms |
+| Minimum measured restart delay | 2.80750 s |
+| VTIMER at power-good release | 31.414–31.458 mV |
+| Nominal VHIGH / VLOW | 3.050339 V / 2.950339 V |
+
+All five tests met the provisional minimum 2.7 s restart-delay criterion. In the 1 ms case the recovery hold allowed the main reset MOSFET to discharge VTIMER before a fresh timing cycle began. The longer interruptions were already constrained by the existing DC detector settling time, so their total restart delays were effectively unchanged.
+
+#### Dedicated Supervisor Selection — TL7700CP
+
+The TL7700CP was selected for its through-hole package, adjustable supply threshold, programmable reset duration and active-low open-collector reset output. The proposed circuit would share the existing DC_OK pull-up after standalone validation, replacing the behavioural UV_BAD/PG_FAULT sources, recovery switch and M5 interface.
+
+| Proposed Component / Parameter | Nominal Value |
+|---|---:|
+| Upper sensing resistor | 100 kΩ, 1% |
+| Lower sensing resistor | 4.75 kΩ, 1% |
+| CT capacitor | 1 µF |
+| VCC decoupling capacitor | 100 nF |
+| Standalone RESET pull-up | 10 kΩ |
+| Falling supply threshold (calculated) | 11.03 V |
+| Supply hysteresis (calculated) | 250 mV |
+| Rising supply threshold (calculated) | 11.28 V |
+| Nominal recovery hold (calculated) | 100 ms |
+
+The proposed values are derived from the [TI TL7700 datasheet, SLVS220G](https://www.ti.com/lit/ds/symlink/tl7700.pdf), not measured results. The preliminary custom model approximates the 500 mV sense threshold, 2.5 µA hysteresis current, 15 µA timing-capacitor charge current and open-collector output. It is not a manufacturer macromodel, and its switching resistances and behaviour near or below minimum operating voltage are approximations.
+
+At the end of the session the model had been added to the LTspice development environment. The standalone supervisor had not been wired or simulated, and the existing validated behavioural power-good block had not been replaced. Model accuracy, symbol/netlist pin mapping, threshold hysteresis, timing and reset behaviour during very brief interruptions must be checked before integration.
+
+### Analysis
+
+The idealized power-good implementation resolves the observed nominal rapid restart limitation and permits both DC faults and power faults to share a common inhibition and timer-reset mechanism. Its behavioural voltage sources can operate even when the positive supply is absent, so the results cannot establish equivalent performance from a real supply-powered supervisor.
+
+The selected dedicated supervisor is intended to reduce the component count and improve the practicality of the breadboard implementation. Its open-collector output permits wired fault combination, subject to verification of the output voltage/current and low-supply behaviour. A positive-rail supervisor alone does not establish protection against independent negative-rail failure.
+
+### Outcome
+
+The integrated protection circuit, including the provisional behavioural power-good reset, has passed the nominal bipolar fault, positive-supply collapse and five rapid power-cycling tests described above. The TL7700CP has been selected and a preliminary model added; no TL7700 simulation or physical protection testing has yet been performed.
+
+### Next Steps
+
+- Wire the standalone TL7700 test schematic using the proposed sense divider, CT capacitor, supply bypass and RESET pull-up; label the output PG_OK and timing node PG_CT.
+- Verify model and symbol pin mapping and characterize falling/rising thresholds, recovery delay, minimum interruption duration and low-supply output behaviour. Refine the unofficial functional model against the datasheet as required.
+- Integrate the supervisor's open-collector RESET output with DC_OK only after standalone validation; retain the behavioural baseline for comparison.
+- Repeat integrated bipolar fault, shutdown and rapid power-cycling tests; add brownout, repeated interruptions, and independent negative-rail failure tests. Determine whether separate negative-rail monitoring is required.
+- Investigate DC comparator hysteresis, audio immunity, capacitor leakage, component tolerances, temperature sensitivity and startup timing margin.
+- Integrate with the actual Class AB amplifier simulation and verify relay disconnection relative to amplifier transients under realistic rail sequencing.
+- Select a physical relay and characterize contact timing, coil suppression and discharge current; breadboard and validate the complete protection circuit into dummy loads before connecting headphones.
+- Extend independent DC sensing to the second amplifier channel while sharing the timer and relay driver.
+
+**Status:** Nominal integrated protection and behavioural power-good reset validated in LTspice. TL7700CP functional model added; standalone wiring, model validation, integration, worst-case characterization and physical implementation pending.
