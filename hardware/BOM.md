@@ -40,7 +40,7 @@ No private addresses, customer identifiers, payment details or order identifiers
 ### Resistors and bias adjustment
 
 | Integrated ref. | Standalone ref. | Schematic value | Qty | Procurement reference / implementation | Function |
-|---|---|---|---:|---|---|---|
+|---|---|---|---:|---|---|
 | R101, R102 | R1, R2 | 5 Ω | 2 positions | O07: two 10 Ω in parallel per position (4 parts total) | Emitter degeneration |
 | R104, R105 | R4, R5 | 10 kΩ | 2 | O16 | Global feedback / gain setting |
 | R106 | R6 | 5 kΩ | 1 | Unrecorded; exact value or measured equivalent TBD | Input series resistance |
