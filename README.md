@@ -49,6 +49,10 @@ These specifications represent design objectives rather than verified final hard
 
 The component values above describe the provisional Revision 2 design. Final as-built component values and feedback/output isolation configuration remain subject to verification against the physical prototype.
 
+## Bill of Materials
+
+See [BOM.md](hardware/BOM.md) for component specifications, procurement history, and prototype requirements.
+
 ### Headphone Protection (in development)
 
 The protection architecture uses four LM393 comparator sections (LMx93 models), a level-shifted low-pass filter and bipolar window comparator, a 56 kΩ / 100 µF main timer, 2N7000 MOSFET fault logic and relay driver, and inductive flyback suppression. The DC detector monitors VAMP upstream of the output isolation resistor and relay. A fault pulls the shared open-collector DC_OK node low, asserts active-high RESET, inhibits the relay driver and discharges the main timing capacitor.
