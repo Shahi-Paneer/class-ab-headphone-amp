@@ -1189,3 +1189,484 @@ The integrated protection circuit, including the provisional behavioural power-g
 - Extend independent DC sensing to the second amplifier channel while sharing the timer and relay driver.
 
 **Status:** Nominal integrated protection and behavioural power-good reset validated in LTspice. TL7700CP functional model added; standalone wiring, model validation, integration, worst-case characterization and physical implementation pending.
+
+---
+
+## 2026-12-12 — Protection Rev 2: TL7700 Supervisor Validation and Integration
+
+### Objective
+
+Replace the idealized power-good reset with a dedicated breadboard-compatible supervisor, verify the functional model, and confirm that the existing bipolar DC protection and rapid power-cycling behaviour are preserved.
+
+### Changes
+
+- Verified the TL7700 symbol and model interface (`VCC SENSE CT RESET GND` in SPICE order; not the physical PDIP pin numbering).
+- Created `tl7700-dev.asc` with a 100 kΩ / 4.75 kΩ sense divider, 1 µF CT capacitor, 100 nF supply bypass and 10 kΩ RESET pull-up.
+- Labelled the standalone output PG_OK to distinguish it from the main circuit's active-high RESET.
+- Removed B3, B4, S2, the previous recovery RC network, M5 and its gate resistors from the integrated protection circuit.
+- Connected the TL7700 RESET output directly to the shared DC_OK bus, reusing R7 (10 kΩ). Labelled the supervisor sense and timing nodes PG_SENSE and CT_PG.
+- Retained the original 39 kΩ / 100 µF main timer for the initial regression tests.
+
+### Results
+
+#### Standalone Brownout Characterization
+
+The positive rail was ramped from zero to 12 V, reduced to 10 V and restored using:
+
+```spice
+PWL(0 0 100m 12 500m 12 1.5 10 1.7 10 2.7 12 3.2 12)
+.tran 0 3.2 0 10u
+```
+
+| Parameter | Nominal target | Simulated result |
+|---|---:|---:|
+| Falling threshold | 11.026 V | 11.025238 V |
+| Rising threshold reference | 11.276 V | Used as measurement reference |
+| Recovery hold from rising reference | 100 ms | 100.618 ms |
+| Calculated hysteresis using rising reference | 250 mV | 250.762 mV |
+
+PG_OK asserted during undervoltage and released after CT recharged. The rising threshold was supplied to the measurement directive rather than independently measured; the reported hysteresis is therefore not an independent two-threshold characterization.
+
+#### Standalone Rapid Power Cycling
+
+The 12 V rail was interrupted at 8 s with 10 ms falling and rising ramps and zero-voltage holds of 1 ms, 10 ms, 100 ms, 500 ms and 1 s.
+
+| Parameter | Result |
+|---|---:|
+| Recovery hold (all five cases) | 99.911 ms |
+| Minimum CT voltage during interruption | 1.497–1.500 mV |
+| Nominal timing cases meeting target | 5/5 |
+
+The custom model uses an idealized 100 Ω CT discharge switch and disables active discharge and reset sinking below 1.8 V. The tested 10 ms supply ramps allow CT discharge before the low-voltage region is reached; faster collapses and actual IC behaviour remain unverified.
+
+#### Integrated Positive-Rail Regression
+
+| Zero-Voltage Hold | Behavioural PG Restart (Dec. 9) | TL7700 Restart |
+|---:|---:|---:|
+| 1 ms | 2.8075 s | 2.8037 s |
+| 10 ms | 3.078 s | 3.0775 s |
+| 100 ms | 4.327 s | 4.3271 s |
+| 500 ms | 5.283 s | 5.2833 s |
+| 1 s | 5.585 s | 5.5846 s |
+
+All five cases met the 2.7 s minimum restart criterion with the original main timer. Coil dropout was approximately 1.28429 ms after collapse began, the supervisor hold was 99.911 ms, and VTIMER at CT release was 31.417–31.480 mV. The residual timer voltage immediately after the shortest interruption was 1.236 V, demonstrating the importance of the recovery hold.
+
+#### Bipolar DC Fault Regression
+
+VCC was held at 12 V after startup. The ideal amplifier source provided a 2 V peak, 20 Hz sine wave with a stepped DC offset applied from 8 to 9 s.
+
+| DC Fault | Coil Dropout Delay | Restart After Fault Removal |
+|---:|---:|---:|
+| −12 V | 13.787 ms | 5.596 s |
+| −5 V | 33.693 ms | 4.941 s |
+| −1 V | 149.649 ms | 3.734 s |
+| +1 V | 165.341 ms | 3.726 s |
+| +5 V | 28.850 ms | 4.929 s |
+| +12 V | 13.763 ms | 5.581 s |
+
+All six cases reproduced the previous dropout behaviour to the reported precision. VTIMER was 31.408 mV near the end of each fault. Nominal comparator thresholds remained approximately 3.050339 V and 2.950339 V.
+
+### Analysis
+
+The shared open-collector connection allows the dedicated supervisor model to replace the idealized power-good network without introducing additional MOSFET logic. Nominal positive-rail recovery and bipolar DC fault responses remain consistent with the earlier design. Larger DC faults require additional settling of the 750 ms DC filter before the main timer is released.
+
+The TL7700 model is an unofficial functional approximation, not a manufacturer-qualified electrical model. Its threshold, hysteresis, delay and low-supply characteristics must not be interpreted as guaranteed hardware limits. Relay measurements use the assumed 5 mA dropout and 15 mA pickup crossings, not mechanical contact timing.
+
+### Outcome
+
+Standalone TL7700 validation and initial integrated power-cycle and DC fault regression completed. The dedicated supervisor replaces the previous behavioural block in `headphone-protection-rev2.asc`.
+
+---
+
+## 2026-12-12 — Protection Rev 2: Negative-Rail Monitoring and Shared Recovery Timing
+
+### Objective
+
+Detect independent loss of the negative supply and ensure a fresh startup timer cycle after short interruptions of either supply rail without introducing another dedicated timing IC.
+
+### Changes
+
+- Created `negative-rail-dev.asc` using the remaining LM393 comparator section, an 18 kΩ resistor to VCC, a 28 kΩ resistor to VEE and a nominal 3 V reference.
+- Connected the non-inverting comparator input to the reference and the inverting input to NEG_SENSE.
+- Added a BAT46 Schottky clamp (anode to ground, cathode to NEG_SENSE) to limit negative input excursions when the positive rail is absent.
+- Corrected a reversed voltage-source orientation that initially produced +12 V on VEE.
+- Integrated the detector using the existing VREF and open-collector fault bus. The added comparator is U4 in the saved protection schematic.
+- Corrected the integrated clamp diode orientation after NEG_SENSE was incorrectly limited to approximately +0.3 V.
+- Subsequently moved the negative-rail comparator output from DC_OK to PG_SENSE, permitting the TL7700 to provide a shared recovery hold for both rails.
+
+### Results
+
+#### Standalone Negative-Rail Detection
+
+For the original 18 kΩ / 28 kΩ network, the ideal sense voltage is:
+
+`NEG_SENSE = (28 × VCC + 18 × VEE) / 46`
+
+At VCC = 12 V and VREF = 3 V, the nominal trip threshold is −11 V.
+
+| Parameter | Simulated result |
+|---|---:|
+| Falling-magnitude rail trip | −10.983051 V |
+| Recovery threshold | −10.983053 V |
+| Normal sense voltage | 2.602527 V |
+| Sense voltage at VEE = 0 V | 7.297741 V |
+| Fault output voltage | 139.189 mV |
+
+The initial source-polarity error produced a sense voltage of 11.993 V and no valid fault crossings. Correcting the source polarity restored the intended operation.
+
+#### Standalone Asymmetric Supply Clamp
+
+The positive rail was collapsed to zero for 490 ms while VEE remained at −12 V.
+
+| Parameter | BAT46 nominal result |
+|---|---:|
+| Minimum NEG_SENSE | −286.137 mV |
+| Peak clamp current | 402.455 µA |
+| NEG_OK following restoration | 12.000 V |
+
+The initial clamp met the provisional −300 mV input limit with only 13.86 mV of nominal margin. Its temperature dependence was investigated later in the session.
+
+#### Independent Negative-Rail Rapid Cycling
+
+Both rails were initially energized, with VCC remaining at 12 V while VEE underwent 10 ms fall/rise transitions and five zero-voltage holds. Initial integration with the output directly connected to DC_OK detected all five faults but failed the minimum restart criterion for the two shortest interruptions.
+
+| Zero-Voltage Hold | Direct DC_OK Restart | Shared TL7700 Restart |
+|---:|---:|---:|
+| 1 ms | 2.263081 s | 2.803464 s |
+| 10 ms | 2.527295 s | 2.803477 s |
+| 100 ms | 2.703551 s | 2.803487 s |
+| 500 ms | 2.703577 s | 2.803487 s |
+| 1 s | 2.703577 s | 2.803487 s |
+
+Routing the negative-rail comparator output to PG_SENSE restored the minimum restart time without adding components.
+
+| Parameter | Shared supervisor result |
+|---|---:|
+| Negative-rail fault detection (from start of ramp) | 0.849 ms |
+| Coil dropout (from start of ramp) | 1.951 ms |
+| Normal PG_SENSE | 544.151 mV |
+| Fault PG_SENSE | 59.752 mV |
+| Recovery hold (relative to nominal negative-rail release reference) | 99.911 ms |
+| VTIMER at supervisor CT release | 31.408–31.480 mV |
+| Restart delay variation over five cases | Approximately 23.3 µs |
+
+#### Final Nominal Rail-Loss Regression
+
+A nested sweep repeated independent positive-rail and simultaneous dual-rail loss using the same five interruption durations.
+
+```spice
+.step param Toff list 1m 10m 100m 500m 1
+.step param Both list 0 1
+```
+
+| Zero-Voltage Hold | Positive Rail Only Restart | Both Rails Restart |
+|---:|---:|---:|
+| 1 ms | 2.803709 s | 2.803709 s |
+| 10 ms | 3.077529 s | 3.077529 s |
+| 100 ms | 4.327080 s | 4.327080 s |
+| 500 ms | 5.283267 s | 5.283267 s |
+| 1 s | 5.584555 s | 5.584555 s |
+
+All ten cases met the provisional 2.7 s minimum. The coil dropout delay was approximately 1.2843 ms. Independent positive-rail collapse produced a −286.137 mV minimum clamp voltage; simultaneous collapse produced a minimum of approximately 6 µV. PG_SENSE returned to 544.151 mV in normal operation.
+
+### Analysis
+
+The dedicated supervisor now combines positive-rail sensing and the open-collector negative-rail fault indication at PG_SENSE. The 100 ms recovery hold provides sufficient nominal time for the main timer capacitor to reset even after very short rail interruptions. The two DC window comparators remain connected directly to DC_OK.
+
+The negative-rail threshold is dependent on the positive supply because both its level-shift network and reference are derived from VCC. Nominal independent/simultaneous collapse tests do not establish every possible combination of partial rail voltages. The comparator also lacks deliberate hysteresis.
+
+### Outcome
+
+All 15 nominal independent and simultaneous rail interruption cases met the restart requirement with the shared supervisor and original timer. Component tolerances and clamp characteristics required additional investigation before design freeze.
+
+---
+
+## 2026-12-12 — Protection Rev 2: Timer Tolerance, Temperature and Clamp Optimization
+
+### Objective
+
+Improve restart-delay margin against timing capacitor tolerance and characterize the negative-rail clamp and detection threshold across representative temperatures.
+
+### Changes
+
+- Stepped the main timing capacitor through 80 µF, 100 µF and 120 µF, representing a nominal 100 µF capacitor with ±20% variation.
+- Stepped temperature through 0°C, 25°C and 70°C during a 1 ms positive-rail interruption with the negative rail maintained at −12 V.
+- Increased R8 from 39 kΩ to 56 kΩ after the low-capacitance cases failed the restart requirement.
+- Replaced BAT46 with BAT43 after the cold clamp exceeded the provisional −300 mV input limit.
+- Characterized BAT43 reverse leakage and negative-rail trip drift in `negative-rail-dev.asc`.
+- Reduced both negative-rail sensing resistances by a factor of five, retaining their ratio.
+- Updated the integrated circuit to R30 = 3.6 kΩ (VCC to NEG_SENSE) and R29 = 5.6 kΩ (NEG_SENSE to VEE). D3 remains BAT43.
+
+### Results
+
+#### Main Timer and Initial Clamp Sweep
+
+```spice
+.step param Ctimer list 80u 100u 120u
+.step temp list 0 25 70
+```
+
+| Temperature | 39 kΩ / 80 µF | 39 kΩ / 100 µF | 39 kΩ / 120 µF | BAT46 Minimum Clamp |
+|---:|---:|---:|---:|---:|
+| 0°C | 2.263045 s | 2.803678 s | 3.344184 s | −366.124 mV |
+| 25°C | 2.263067 s | 2.803706 s | 3.344217 s | −292.073 mV |
+| 70°C | 2.263215 s | 2.803888 s | 3.344430 s | −159.711 mV |
+
+The 80 µF cases failed the minimum 2.7 s restart criterion. The BAT46 model exceeded the input limit at 0°C.
+
+After increasing R8 and replacing the diode (still using the original sensing resistor values):
+
+| Temperature | 56 kΩ / 80 µF | 56 kΩ / 100 µF | 56 kΩ / 120 µF | BAT43 Minimum Clamp |
+|---:|---:|---:|---:|---:|
+| 0°C | 3.221066 s | 4.001198 s | 4.781171 s | −205.356 mV |
+| 25°C | 3.221104 s | 4.001246 s | 4.781228 s | −156.848 mV |
+| 70°C | 3.221383 s | 4.001591 s | 4.781637 s | −71.784 mV |
+
+All nine timing cases passed, with a minimum measured restart of 3.221 s (approximately 19.3% above the provisional minimum). VTIMER at supervisor release was approximately 21.86–22.34 mV. Coil dropout ranged from 1.276 to 1.297 ms.
+
+The nominal restart delay after this type of rapid interruption increased to approximately 4.0 s, including the 100 ms supervisor hold. Initial cold-start timing can also include DC filter settling; it is not simply the main RC delay.
+
+#### BAT43 Leakage and Divider Optimization
+
+The initial BAT43 substitution produced a substantial change in NEG_SENSE at 70°C despite improving the forward clamp. A standalone sweep from −12 V to −8 V and back was used to quantify the threshold.
+
+| Temperature | BAT43 Reverse Leakage Magnitude | Trip (18k / 28k) | Trip (3.6k / 5.6k) |
+|---:|---:|---:|---:|
+| 0°C | 0.102 µA | −10.997001 V | −10.998833 V |
+| 25°C | 1.249 µA | −10.964959 V | −10.992484 V |
+| 70°C | 46.721 µA | −9.691897 V | −10.737996 V |
+
+The original divider has a Thévenin resistance of approximately 10.96 kΩ. At 70°C the simulated leakage produces approximately 512 mV of sense error. Reducing the impedance to approximately 2.19 kΩ reduces the error by a factor of five without changing the ideal −11 V threshold.
+
+The divider's nominal rail-to-rail current increases from approximately 0.522 mA to 2.609 mA, and its total resistor dissipation increases from approximately 12.5 mW to 62.6 mW.
+
+A combined standalone threshold and asymmetric supply-loss test was then performed:
+
+| Temperature | Normal NEG_SENSE | Minimum Clamp | Peak Clamp Current |
+|---:|---:|---:|---:|
+| 0°C | 2.608560 V | −245.635 mV | 2.030761 mA |
+| 25°C | 2.606046 V | −200.677 mV | 2.051278 mA |
+| 70°C | 2.506404 V | −119.610 mV | 2.088272 mA |
+
+The revised network meets the provisional −11 V ±300 mV threshold and preferred −250 mV clamp target across the three nominal model temperatures. Release thresholds differed from trip thresholds by only a few microvolts in simulation, indicating effectively no deliberate comparator hysteresis.
+
+The BAT43 simulation uses the following locally defined model:
+
+```spice
+.model BAT43 D(IS=1.5u RS=0.45 N=1.05 BV=30 IBV=100u CJO=7p VJ=0.4 M=0.5 EG=0.69 XTI=2)
+```
+
+This parameter set is not a guaranteed manufacturer worst-case model. Physical forward voltage at approximately 2 mA, reverse leakage over temperature and input protection during supply sequencing require verification. The simulated cold-clamp margin relative to −300 mV is 54.4 mV, not a guaranteed hardware margin. In particular, actual BAT43 forward voltage may exceed the model prediction.
+
+### Outcome
+
+R8 = 56 kΩ, R30 = 3.6 kΩ, R29 = 5.6 kΩ and D3 = BAT43 were retained as provisional component values. The capacitor/temperature sweep was performed before the final divider change; a complete combined tolerance regression of the finalized design has not been performed.
+
+---
+
+## 2026-12-12 — Protection Rev 2: Brownout and Supply-Sag Characterization
+
+### Objective
+
+Verify disconnection and delayed recovery during partial supply failure, identify interactions between the DC detector and moving supply references, and establish the nominal supply-sag immunity of the revised circuit.
+
+### Changes
+
+- Applied gradual brownouts to the positive rail, negative rail and both rails simultaneously, reducing affected rail magnitude from 12 V to 10.5 V over one second.
+- Held the brownout for one second and restored the rails over one second.
+- Repeated each case at 0°C, 25°C and 70°C with a 2 V peak, 20 Hz ideal audio source and the revised protection values.
+- Added diagnostic measurements of VDC, VHIGH, VLOW, PG_SENSE and CT_PG at the falling DC_OK crossing.
+- Subsequently tested abrupt 50–500 mV positive-rail sags at nominal temperature.
+
+### Results
+
+#### Integrated Brownout Tests with Ideal Audio Source
+
+| Temperature | Negative-Rail Trip | Positive-Rail Trip | Negative-Only Restart | Positive/Both Restart |
+|---:|---:|---:|---:|---:|
+| 0°C | −10.998 V | 11.765 V | 3.334 s | 4.953 s |
+| 25°C | −10.992 V | 11.765 V | 3.330 s | 4.953 s |
+| 70°C | −10.740 V | 11.765 V | 3.164 s | 4.954 s |
+
+The trip voltages correspond to DC_OK crossing 6 V, not necessarily the supervisor's own sense threshold. All nine cases crossed the coil dropout threshold, remained de-energized during the examined sustained-fault interval and recovered after supply restoration. Maximum coil current during that interval was approximately 15.15 nA.
+
+The positive rail triggered disconnection earlier than the TL7700's nominal 11.026 V threshold. Diagnostic measurements at 25°C identified the cause:
+
+| Parameter at DC_OK Falling Crossing | Negative Rail Only | Positive Rail Only |
+|---|---:|---:|
+| VCC | 12.000 V | 11.765318 V |
+| VDC | 3.005288 V | 2.990956 V |
+| VHIGH | 3.050370 V | 2.990849 V |
+| VLOW | 2.950369 V | 2.892802 V |
+| PG_SENSE | 488.819 mV | 533.509 mV |
+| CT_PG | ~1.600 V | ~1.600 V |
+
+For the positive-rail case VDC exceeded VHIGH by approximately 107 µV, while PG_SENSE remained above the nominal falling threshold. This identifies the upper DC window comparator as the likely initiating fault: the supply-referenced window moves faster than the 750 ms DC filter can settle. For the negative-only case, the sense node crossed the supervisor threshold while VDC remained within the window.
+
+#### Positive-Supply Sag Immunity
+
+A 500 ms positive-rail sag with 10 ms fall and rise transitions was introduced after the relay had energized. VEE remained nominal and the original ideal audio stimulus was retained.
+
+| Supply Sag | Minimum DC_OK | Minimum Coil Current | Result |
+|---:|---:|---:|---|
+| 50 mV | 11.832 V | 20.667 mA | Remained connected |
+| 100 mV | 11.782 V | 20.580 mA | Remained connected |
+| 200 mV | 0.139 V | ~0 mA | Muted |
+| 300 mV | 0.139 V | ~0 mA | Muted |
+| 500 mV | 0.138 V | ~0 mA | Muted |
+
+Normal coil current was 20.753 mA. The tested nuisance-muting boundary lies between 100 and 200 mV for this waveform; it is not a universal sag threshold.
+
+### Analysis
+
+The early DC window response during supply droop is conservative for the tested faults, but may interrupt normal listening if the physical supply sags sufficiently. Reference/filter modifications were deferred until actual supply ripple and transient response can be measured. No comparator hysteresis was added in this session.
+
+### Outcome
+
+The standalone protection circuit was provisionally frozen for amplifier integration and eventual physical prototyping. Nuisance muting, threshold tracking, semiconductor tolerances and actual relay behaviour remain documented limitations.
+
+---
+
+## 2026-12-12 — Rev 2: Integrated Amplifier and Protection Validation
+
+### Objective
+
+Combine the actual Class AB amplifier with the revised protection circuit and establish normal powered operation and response to partial supply failure before physical component procurement.
+
+### Changes
+
+- Created `headphone-amplifier-integrated-rev2.asc` from `amplifier-rev2.asc` and `headphone-protection-rev2.asc`, preserving both standalone development schematics.
+- Removed the ideal amplifier stimulus from the protection circuit and the separate amplifier supply sources.
+- Connected the amplifier and protection blocks to common VCC, VEE and ground.
+- Renumbered amplifier passive components and op-amp into the 100 series to avoid duplicate identifiers.
+- Connected VAMP upstream of the 10 Ω output isolation resistor (R113) and relay, retaining global feedback at VAMP.
+- Removed the duplicate isolation resistor and placed the 300 Ω / 1 nF parallel dummy load downstream of the relay contacts.
+- Retained the existing amplifier bias network, device models and latest protection values.
+
+### Results
+
+#### Initial Power-Sequencing Convergence Failure
+
+The initial transient test attempted to start both supplies at zero and ramp them to ±12 V over 10 ms. Direct Newton iteration, Gmin stepping and source stepping failed to establish an initial operating point. A subsequent `uic` attempt bypassed the DC solution but produced repeated tolerance-relaxation warnings at timesteps on the order of 10⁻¹⁸ to 10⁻¹⁶ s.
+
+Inspection of `NE5532.sub` identified a model derived from an NE5534 macromodel with fixed internal output-clamp references:
+
+```spice
+DC    5 53 DX
+DE   54  5 DX
+VC    3 53 DC 2.700
+VE   54  4 DC 2.700
+```
+
+With ±12 V rails, the internal clamp reference nodes are nominally +9.3 V and −9.3 V. When both rails collapse to zero, the reference nodes become −2.7 V and +2.7 V, allowing opposing diodes to conduct through ideal internal voltage sources. This is a plausible cause of the convergence problem, but was not independently isolated. The model was not modified merely to force a transient solution.
+
+An initially repeated error log was identified as stale because it still referenced the previous `.tran ... uic` run and its original start time. The simulation was subsequently stopped and reconfigured for a powered operating-point analysis.
+
+#### Powered DC Operating Point
+
+Test conditions: constant ±12 V supplies, 25°C, zero input, Rtrim = 200 Ω and Cload = 1 nF.
+
+| Parameter | Integrated result |
+|---|---:|
+| VAMP DC offset | 32.3825 µV |
+| VLOAD DC offset | 31.3278 µV |
+| NPN emitter current (R101) | 4.70100 mA |
+| PNP emitter current (R102) | 4.80066 mA |
+| Mean emitter current | 4.75083 mA |
+| Bias voltage (B_NPN − B_PNP) | 1.722563 V |
+| DC_OK | 11.8811 V |
+| RESET | 2.64783 mV |
+| VTIMER | 11.6731 V |
+| PG_SENSE | 544.151 mV |
+| NEG_SENSE | 2.60605 V |
+| VDC | 3.00031 V |
+| Relay coil current | 20.7537 mA |
+| Positive rail current magnitude | 40.0145 mA |
+| Negative rail current magnitude | 16.1857 mA |
+| Calculated total idle power | 674.4 mW |
+
+The operating point converged and the protection circuit was in its normal enabled state. The approximately 0.1 mA emitter current imbalance is consistent with the small DC loading of the amplifier by the protection sensing network. Supply current asymmetry is expected because the relay and protection circuitry are powered from the positive supply.
+
+#### Normal Audio Amplification
+
+A 1 kHz, 0.5 V peak sinusoidal input was applied using constant ±12 V rails and the normal DC operating point. The simulation ran for 50 ms with a 1 µs maximum timestep; measurements were taken over the final 20 ms.
+
+```spice
+SINE(0 0.5 1k)
+.tran 0 50m 0 1u
+.meas tran Vin_pp PP V(VIN) FROM 30m TO 50m
+.meas tran Vamp_pp PP V(VAMP) FROM 30m TO 50m
+.meas tran Vload_pp PP V(VLOAD) FROM 30m TO 50m
+.meas tran Gain PARAM Vload_pp/Vin_pp
+.meas tran Vload_dc AVG V(VLOAD) FROM 30m TO 50m
+.meas tran Irelay_min MIN I(L1) FROM 30m TO 50m
+.meas tran Vbus_min MIN V(DC_OK) FROM 30m TO 50m
+```
+
+| Parameter | Simulated result |
+|---|---:|
+| Input voltage | 0.999996 Vpp |
+| Amplifier output | 1.999924 Vpp |
+| Load output | 1.934786 Vpp |
+| Intrinsic amplifier gain | 1.99993 V/V |
+| Loaded gain | 1.93479 V/V |
+| Average load output voltage | 31.00 µV |
+| Minimum coil current | 20.75368 mA |
+| Minimum DC_OK | 11.881077 V |
+
+The loaded gain agrees with the resistive estimate of `2 × 300 / (300 + 10 + 0.1) = 1.93486 V/V`, where 0.1 Ω is the assumed relay contact resistance. No visible clipping, sustained oscillation or unintended relay activation was observed at this signal level. This test starts with the relay energized and does not validate startup muting or full-bandwidth stability.
+
+#### Integrated Partial Brownout Tests
+
+The amplifier input was returned to 0 V. The affected supply rail(s) were reduced from 12 V to 10.5 V magnitude between 2 and 3 s, held until 4 s and restored by 5 s.
+
+```spice
+.tran 0 12 0 10u
+.step param Mode list 0 1 2
+.meas tran Tdisconnect WHEN I(L1)=5m FALL=1 TD=2
+.meas tran Tconnect WHEN I(L1)=15m RISE=1 TD=4
+.meas tran Trestart PARAM Tconnect-5
+.meas tran Vamp_peak MAX abs(V(VAMP)) FROM 2 TO 5
+.meas tran Vload_peak MAX abs(V(VLOAD)) FROM 2 TO 5
+.meas tran Vdc_min MIN V(VDC) FROM 2 TO 5
+.meas tran Vdc_max MAX V(VDC) FROM 2 TO 5
+.meas tran Irelay_fault MAX I(L1) FROM 3.2 TO 3.9
+```
+
+| Parameter | Negative Rail Only | Positive Rail Only | Both Rails |
+|---|---:|---:|---:|
+| Coil dropout time (absolute) | 2.673264 s | 2.145976 s | 2.145976 s |
+| Coil pickup time (absolute) | 8.330230 s | 9.908441 s | 9.908425 s |
+| Restart after full restoration | 3.330230 s | 4.908441 s | 4.908425 s |
+| Peak absolute VAMP | 65.231 µV | 32.383 µV | 32.535 µV |
+| Peak absolute VLOAD | 52.710 µV | 31.328 µV | 31.328 µV |
+| Minimum VDC | 3.000308 V | 2.675019 V | 2.675026 V |
+| Maximum coil current during sustained fault | 0.317 nA | 0.305 nA | 0.305 nA |
+
+All three cases exhibited disconnection, a de-energized sustained-fault interval and delayed reconnection. The maximum load excursion remained in the microvolt range within the tested model and zero-input conditions.
+
+The 10 µs maximum timestep required at least 3.6 million steps across the three 12 s runs, excluding smaller adaptive timesteps. Future slow envelope tests may use a coarser maximum timestep where measurement accuracy permits, with targeted finer-resolution runs for switching transients.
+
+### Analysis
+
+The integrated circuit demonstrates normal powered operation and expected loaded gain without compromising the amplifier's nominal DC bias or relay state. Partial brownout protection operates correctly in the tested voltage range. The microvolt output excursions are model-dependent results for slow, partial brownouts at zero input; they do not establish the magnitude of actual shutdown transients, particularly when one or both rails collapse completely.
+
+The physical relay is not yet selected. The simulated current-derived switch does not account for mechanical travel, contact bounce, release delay under diode suppression or contact performance at low audio signal levels. The actual DC detector input voltages during full asymmetric amplifier failure also remain unverified. Independent stereo DC detection is not yet implemented.
+
+### Outcome
+
+The integrated single-channel amplifier and protection architecture has reached a provisional simulation design freeze for component procurement and physical prototype development. Fully powered DC and AC operation and partial brownout response have been validated in LTspice. Complete startup/shutdown simulation remains unresolved due to convergence limitations, and the protection circuit has not yet been constructed physically.
+
+### Next Steps
+
+- Commit the standalone supervisor, negative-rail detector, updated protection schematic, integrated amplifier schematic, component models and revised documentation.
+- Prepare a breadboard-compatible BOM, select a physical normally open signal relay and confirm actual coil current, pickup/dropout specifications, release time and contact ratings.
+- Verify the physical TL7700 pinout, reset thresholds, timing tolerances and low-voltage output behaviour against its datasheet.
+- Qualify the BAT43 clamp forward voltage and reverse leakage, or revise the protection network if hardware margins are insufficient.
+- Assemble the protection circuit independently using current-limited supplies and dummy loads. Verify timer, fault thresholds, reset currents, relay switching and asymmetric supply sequencing before attaching the actual amplifier.
+- Integrate with the physical single-channel amplifier and capture VAMP, VLOAD and relay contact timing during startup, shutdown, rapid cycling, DC faults and rail loss. Verify detector input limits during these tests.
+- Evaluate nuisance muting with measured supply ripple and load transients; address comparator hysteresis, resistor/capacitor tolerances and partial rail-voltage corners as required.
+- Reconcile the physical amplifier's as-built component values and finish quantitative performance characterization.
+- Extend independent DC monitoring to both amplifier channels, validate stereo operation and proceed to KiCad PCB development after successful dummy-load protection tests.
+
+**Status:** Rev 2 functional single-channel hardware amplifier; provisionally frozen single-channel integrated amplifier/protection simulation. Next milestone: BOM, procurement and physical protection prototype. Headphones should not be connected for unrestricted operation until hardware protection has been validated.
